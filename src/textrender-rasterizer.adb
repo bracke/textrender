@@ -180,6 +180,211 @@ package body Textrender.Rasterizer is
          end loop;
       end Add_Quadratic;
 
+   --  A cubic Bezier as lines: sixteen of them, as a cubic bends up to twice.
+   procedure Add_Cubic
+     (Segments : in out Segment_Vectors.Vector;
+      X0, Y0   : Float;
+      C1X, C1Y : Float;
+      C2X, C2Y : Float;
+      X1, Y1   : Float)
+   is
+      Steps : constant Positive := 16;
+
+      Prev_X : Float := X0;
+      Prev_Y : Float := Y0;
+   begin
+      for I in 1 .. Steps loop
+         declare
+            T  : constant Float := Float (I) / Float (Steps);
+            MT : constant Float := 1.0 - T;
+            NX : constant Float :=
+              MT * MT * MT * X0 + 3.0 * MT * MT * T * C1X + 3.0 * MT * T * T * C2X + T * T * T * X1;
+            NY : constant Float :=
+              MT * MT * MT * Y0 + 3.0 * MT * MT * T * C1Y + 3.0 * MT * T * T * C2Y + T * T * T * Y1;
+         begin
+            Add_Segment (Segments, Prev_X, Prev_Y, NX, NY);
+            Prev_X := NX;
+            Prev_Y := NY;
+         end;
+      end loop;
+   end Add_Cubic;
+
+   --  Cover the glyph box's pixels in the atlas with the outline in Segments_Buffer: 8 x 8 samples a pixel,
+   --  each covered when its winding number is not zero. X_Min and Y_Max are the box's top-left corner in font
+   --  units, Scale pixels per font unit.
+   procedure Fill_Segments
+     (A       : in out Textrender.Atlases.Atlas;
+      Atlas_X : Natural;
+      Atlas_Y : Natural;
+      Glyph_W : Positive;
+      Glyph_H : Positive;
+      X_Min   : Integer;
+      Y_Max   : Integer;
+      Scale   : Float)
+   is
+      Segments        : Segment_Vectors.Vector renames Segments_Buffer;
+      Active_Segments : Active_Edge_Vectors.Vector renames Active_Segments_Buffer;
+      Open_Segments   : Segment_Vectors.Vector renames Open_Segments_Buffer;
+      --  The first segment, top down, the sweep has not yet opened.
+      Next_Segment    : Natural := 0;
+
+      --  The segments a subsample row crosses. Rows come top down, so the
+      --  segments, sorted by their tops, are swept: one opens once the row is
+      --  below its top, and closes for good once the row is below its bottom.
+      --  A segment is active exactly as it was found before, by testing every
+      --  segment; only the order of the active ones differs, which a winding
+      --  number, a sum, does not see.
+      procedure Build_Active_Segments
+        (Sample_Y : Float)
+      is
+         Kept : Natural := Open_Segments.First_Index;
+      begin
+         Active_Segments.Clear;
+
+         --  Element, not indexing: an indexed read of a vector goes through a
+         --  reference whose controlled tamper lock is finalized at every read.
+         while Next_Segment <= Segments.Last_Index
+           and then Float'Max (Segments.Element (Next_Segment).Y0, Segments.Element (Next_Segment).Y1) > Sample_Y
+         loop
+            Open_Segments.Append (Segments.Element (Next_Segment));
+            Next_Segment := Next_Segment + 1;
+         end loop;
+
+         for I in Open_Segments.First_Index .. Open_Segments.Last_Index loop
+            declare
+               S : constant Segment := Open_Segments.Element (I);
+            begin
+               if (S.Y0 <= Sample_Y and then S.Y1 > Sample_Y)
+                 or else
+                  (S.Y0 > Sample_Y and then S.Y1 <= Sample_Y)
+               then
+                  Active_Segments.Append
+                    (Active_Edge'(Fixed_Term => (S.X1 - S.X0) * (Sample_Y - S.Y0),
+                                  X0         => S.X0,
+                                  Rise       => S.Y1 - S.Y0,
+                                  Upward     => S.Y0 <= Sample_Y));
+                  Open_Segments.Replace_Element (Kept, S);
+                  Kept := Kept + 1;
+               end if;
+            end;
+         end loop;
+         --  An open segment the row does not cross is wholly above it, and so
+         --  above every later row.
+         Open_Segments.Set_Length (Ada.Containers.Count_Type (Kept - Open_Segments.First_Index));
+      end Build_Active_Segments;
+
+   begin
+      --  Top down, for the sweep that finds each subsample row's segments.
+      Top_Down.Sort (Segments);
+      declare
+         Samples_Per_Axis : constant Positive := 8;
+         Total_Samples    : constant Positive :=
+           Samples_Per_Axis * Samples_Per_Axis;
+      begin
+         --  A row of pixels at a time: the edges a subsample row crosses are found once for the whole row, and
+         --  each pixel counts its covered samples.
+         --
+         --  A sample is covered when its winding number is not zero: an upward edge with the sample on its left,
+         --  Fixed_Term - (X - X0) * Rise > 0, counts one, a downward edge with it on its right, the same < 0,
+         --  minus one. The samples' columns never decrease along the row, each the same rounded operations on a
+         --  larger value; so for each edge, whose Rise has one sign, the samples it counts are a prefix of the
+         --  row. A binary search finds that prefix by evaluating the very comparison at a few samples, and the
+         --  prefixes, summed, give each sample's winding number as testing it against every edge did.
+         declare
+            Samples : constant Positive := Glyph_W * Samples_Per_Axis;
+            type Sample_Columns is array (0 .. Samples - 1) of Float;
+            type Sample_Windings is array (0 .. Samples) of Integer;
+            Columns : Sample_Columns;
+            Changes : Sample_Windings;
+         begin
+            for PX in 0 .. Glyph_W - 1 loop
+               for SX in 0 .. Samples_Per_Axis - 1 loop
+                  Columns (PX * Samples_Per_Axis + SX) :=
+                    Float (X_Min)
+                    + (Float (PX)
+                       + (Float (SX) + 0.5)
+                         / Float (Samples_Per_Axis))
+                      / Scale;
+               end loop;
+            end loop;
+            for PY in 0 .. Glyph_H - 1 loop
+               declare
+                  type Sample_Counts is array (0 .. Glyph_W - 1) of Natural;
+                  Covered : Sample_Counts := [others => 0];
+               begin
+                  for SY in 0 .. Samples_Per_Axis - 1 loop
+                     declare
+                        Font_Y : constant Float :=
+                          Float (Y_Max)
+                          - (Float (PY)
+                             + (Float (SY) + 0.5)
+                               / Float (Samples_Per_Axis))
+                            / Scale;
+                     begin
+                        Build_Active_Segments (Sample_Y => Font_Y);
+                        if not Active_Segments.Is_Empty then
+                           Changes := [others => 0];
+                           for A in Active_Segments.First_Index .. Active_Segments.Last_Index loop
+                              declare
+                                 E : constant Active_Edge := Active_Segments.Element (A);
+
+                                 function Counted (K : Natural) return Boolean is
+                                   (if E.Upward then E.Fixed_Term - (Columns (K) - E.X0) * E.Rise > 0.0
+                                    else E.Fixed_Term - (Columns (K) - E.X0) * E.Rise < 0.0);
+
+                                 --  The first sample not counted: Low counts, High does not, or is past the row.
+                                 Low  : Integer := -1;
+                                 High : Natural := Samples;
+                                 Step : constant Integer := (if E.Upward then 1 else -1);
+                              begin
+                                 while High - Low > 1 loop
+                                    declare
+                                       Middle : constant Natural := (Low + High) / 2;
+                                    begin
+                                       if Counted (Middle) then
+                                          Low := Middle;
+                                       else
+                                          High := Middle;
+                                       end if;
+                                    end;
+                                 end loop;
+                                 Changes (0) := Changes (0) + Step;
+                                 Changes (High) := Changes (High) - Step;
+                              end;
+                           end loop;
+                           declare
+                              Winding : Integer := 0;
+                           begin
+                              for K in 0 .. Samples - 1 loop
+                                 Winding := Winding + Changes (K);
+                                 if Winding /= 0 then
+                                    Covered (K / Samples_Per_Axis) := Covered (K / Samples_Per_Axis) + 1;
+                                 end if;
+                              end loop;
+                           end;
+                        end if;
+                     end;
+                  end loop;
+                  for PX in 0 .. Glyph_W - 1 loop
+                     if Atlas_X + PX < Textrender.Atlases.Width (A)
+                        and then Atlas_Y + PY < Textrender.Atlases.Height (A)
+                     then
+                        Textrender.Atlases.Blend_Max
+                          (A     => A,
+                           X     => Atlas_X + PX,
+                           Y     => Atlas_Y + PY,
+                           Value =>
+                             Textrender.Atlases.Alpha
+                               ((Covered (PX) * 255) / Total_Samples));
+                     end if;
+                  end loop;
+               end;
+            end loop;
+         end;
+      end;
+
+   end Fill_Segments;
+
    function Rasterize_Simple_Glyph
      (F           : Textrender.Fonts.Font;
       A           : in out Textrender.Atlases.Atlas;
@@ -209,10 +414,6 @@ package body Textrender.Rasterizer is
       Ys             : Integer_Vectors.Vector renames Ys_Buffer;
       Points         : Glyph_Point_Vectors.Vector renames Points_Buffer;
       Segments       : Segment_Vectors.Vector renames Segments_Buffer;
-      Active_Segments : Active_Edge_Vectors.Vector renames Active_Segments_Buffer;
-      Open_Segments   : Segment_Vectors.Vector renames Open_Segments_Buffer;
-      --  The first segment, top down, the sweep has not yet opened.
-      Next_Segment    : Natural := 0;
 
       End_Points_Off : Natural;
       Instr_Len_Off  : Natural;
@@ -342,51 +543,6 @@ package body Textrender.Rasterizer is
                Y1       => Start_Point.Y);
          end if;
       end Build_Contour;
-
-      --  The segments a subsample row crosses. Rows come top down, so the
-      --  segments, sorted by their tops, are swept: one opens once the row is
-      --  below its top, and closes for good once the row is below its bottom.
-      --  A segment is active exactly as it was found before, by testing every
-      --  segment; only the order of the active ones differs, which a winding
-      --  number, a sum, does not see.
-      procedure Build_Active_Segments
-        (Sample_Y : Float)
-      is
-         Kept : Natural := Open_Segments.First_Index;
-      begin
-         Active_Segments.Clear;
-
-         --  Element, not indexing: an indexed read of a vector goes through a
-         --  reference whose controlled tamper lock is finalized at every read.
-         while Next_Segment <= Segments.Last_Index
-           and then Float'Max (Segments.Element (Next_Segment).Y0, Segments.Element (Next_Segment).Y1) > Sample_Y
-         loop
-            Open_Segments.Append (Segments.Element (Next_Segment));
-            Next_Segment := Next_Segment + 1;
-         end loop;
-
-         for I in Open_Segments.First_Index .. Open_Segments.Last_Index loop
-            declare
-               S : constant Segment := Open_Segments.Element (I);
-            begin
-               if (S.Y0 <= Sample_Y and then S.Y1 > Sample_Y)
-                 or else
-                  (S.Y0 > Sample_Y and then S.Y1 <= Sample_Y)
-               then
-                  Active_Segments.Append
-                    (Active_Edge'(Fixed_Term => (S.X1 - S.X0) * (Sample_Y - S.Y0),
-                                  X0         => S.X0,
-                                  Rise       => S.Y1 - S.Y0,
-                                  Upward     => S.Y0 <= Sample_Y));
-                  Open_Segments.Replace_Element (Kept, S);
-                  Kept := Kept + 1;
-               end if;
-            end;
-         end loop;
-         --  An open segment the row does not cross is wholly above it, and so
-         --  above every later row.
-         Open_Segments.Set_Length (Ada.Containers.Count_Type (Kept - Open_Segments.First_Index));
-      end Build_Active_Segments;
 
    begin
       Prepare_Buffers;
@@ -593,114 +749,15 @@ package body Textrender.Rasterizer is
       pragma Assert
         (not Segments.Is_Empty,
          "No segments generated for non-empty simple glyph");
-      --  Top down, for the sweep that finds each subsample row's segments.
-      Top_Down.Sort (Segments);
-      declare
-         Samples_Per_Axis : constant Positive := 8;
-         Total_Samples    : constant Positive :=
-           Samples_Per_Axis * Samples_Per_Axis;
-      begin
-         --  A row of pixels at a time: the edges a subsample row crosses are found once for the whole row, and
-         --  each pixel counts its covered samples.
-         --
-         --  A sample is covered when its winding number is not zero: an upward edge with the sample on its left,
-         --  Fixed_Term - (X - X0) * Rise > 0, counts one, a downward edge with it on its right, the same < 0,
-         --  minus one. The samples' columns never decrease along the row, each the same rounded operations on a
-         --  larger value; so for each edge, whose Rise has one sign, the samples it counts are a prefix of the
-         --  row. A binary search finds that prefix by evaluating the very comparison at a few samples, and the
-         --  prefixes, summed, give each sample's winding number as testing it against every edge did.
-         declare
-            Samples : constant Positive := Glyph_W * Samples_Per_Axis;
-            type Sample_Columns is array (0 .. Samples - 1) of Float;
-            type Sample_Windings is array (0 .. Samples) of Integer;
-            Columns : Sample_Columns;
-            Changes : Sample_Windings;
-         begin
-            for PX in 0 .. Glyph_W - 1 loop
-               for SX in 0 .. Samples_Per_Axis - 1 loop
-                  Columns (PX * Samples_Per_Axis + SX) :=
-                    Float (X_Min)
-                    + (Float (PX)
-                       + (Float (SX) + 0.5)
-                         / Float (Samples_Per_Axis))
-                      / Scale;
-               end loop;
-            end loop;
-            for PY in 0 .. Glyph_H - 1 loop
-               declare
-                  type Sample_Counts is array (0 .. Glyph_W - 1) of Natural;
-                  Covered : Sample_Counts := [others => 0];
-               begin
-                  for SY in 0 .. Samples_Per_Axis - 1 loop
-                     declare
-                        Font_Y : constant Float :=
-                          Float (Y_Max)
-                          - (Float (PY)
-                             + (Float (SY) + 0.5)
-                               / Float (Samples_Per_Axis))
-                            / Scale;
-                     begin
-                        Build_Active_Segments (Sample_Y => Font_Y);
-                        if not Active_Segments.Is_Empty then
-                           Changes := [others => 0];
-                           for A in Active_Segments.First_Index .. Active_Segments.Last_Index loop
-                              declare
-                                 E : constant Active_Edge := Active_Segments.Element (A);
-
-                                 function Counted (K : Natural) return Boolean is
-                                   (if E.Upward then E.Fixed_Term - (Columns (K) - E.X0) * E.Rise > 0.0
-                                    else E.Fixed_Term - (Columns (K) - E.X0) * E.Rise < 0.0);
-
-                                 --  The first sample not counted: Low counts, High does not, or is past the row.
-                                 Low  : Integer := -1;
-                                 High : Natural := Samples;
-                                 Step : constant Integer := (if E.Upward then 1 else -1);
-                              begin
-                                 while High - Low > 1 loop
-                                    declare
-                                       Middle : constant Natural := (Low + High) / 2;
-                                    begin
-                                       if Counted (Middle) then
-                                          Low := Middle;
-                                       else
-                                          High := Middle;
-                                       end if;
-                                    end;
-                                 end loop;
-                                 Changes (0) := Changes (0) + Step;
-                                 Changes (High) := Changes (High) - Step;
-                              end;
-                           end loop;
-                           declare
-                              Winding : Integer := 0;
-                           begin
-                              for K in 0 .. Samples - 1 loop
-                                 Winding := Winding + Changes (K);
-                                 if Winding /= 0 then
-                                    Covered (K / Samples_Per_Axis) := Covered (K / Samples_Per_Axis) + 1;
-                                 end if;
-                              end loop;
-                           end;
-                        end if;
-                     end;
-                  end loop;
-                  for PX in 0 .. Glyph_W - 1 loop
-                     if Atlas_X + PX < Textrender.Atlases.Width (A)
-                        and then Atlas_Y + PY < Textrender.Atlases.Height (A)
-                     then
-                        Textrender.Atlases.Blend_Max
-                          (A     => A,
-                           X     => Atlas_X + PX,
-                           Y     => Atlas_Y + PY,
-                           Value =>
-                             Textrender.Atlases.Alpha
-                               ((Covered (PX) * 255) / Total_Samples));
-                     end if;
-                  end loop;
-               end;
-            end loop;
-         end;
-      end;
+      Fill_Segments
+        (A          => A,
+         Atlas_X    => Atlas_X,
+         Atlas_Y    => Atlas_Y,
+         Glyph_W    => Glyph_W,
+         Glyph_H    => Glyph_H,
+         X_Min      => X_Min,
+         Y_Max      => Y_Max,
+         Scale      => Scale);
 
       return True;
 
@@ -708,6 +765,101 @@ package body Textrender.Rasterizer is
       when others =>
          return False;
    end Rasterize_Simple_Glyph;
+
+   --  The most points of one CFF glyph rasterized.
+   Outline_Budget : constant := 200_000;
+
+   --  A glyph drawn from its outline as Textrender.Fonts.Glyph_Outline gives
+   --  it: CFF and CFF2 glyphs, whose curves are cubic.
+   function Rasterize_Outline_Glyph
+     (F           : Textrender.Fonts.Font;
+      A           : in out Textrender.Atlases.Atlas;
+      Glyph_Index : Natural;
+      Atlas_X     : Natural;
+      Atlas_Y     : Natural;
+      Glyph_W     : Positive;
+      Glyph_H     : Positive;
+      X_Min       : Integer;
+      Y_Max       : Integer;
+      Pixel_Size  : Positive;
+      Transform   : Glyph_Transform) return Boolean
+   is
+      use Textrender.Fonts;
+
+      Segments : Segment_Vectors.Vector renames Segments_Buffer;
+      Budget   : Natural := Outline_Budget;
+      Start    : Glyph_Point := (0.0, 0.0, True);
+      Pen      : Glyph_Point := (0.0, 0.0, True);
+      Open     : Boolean := False;
+
+      Scale : constant Float :=
+        Float (Pixel_Size) / Float (Units_Per_Em (F));
+
+      function Mapped (P : Outline_Point) return Glyph_Point is
+        (Apply (Transform, Float (P.X), Float (P.Y)));
+
+      procedure Close is
+      begin
+         if Open and then (Pen.X /= Start.X or else Pen.Y /= Start.Y) then
+            Add_Segment (Segments, Pen.X, Pen.Y, Start.X, Start.Y);
+         end if;
+         Pen := Start;
+         Open := False;
+      end Close;
+
+      procedure Each (S : Outline_Segment) is
+         To : constant Glyph_Point := Mapped (S.To);
+      begin
+         case S.Kind is
+            when Move_To =>
+               Close;
+               Start := To;
+               Pen := To;
+               Open := True;
+            when Line_To =>
+               Add_Segment (Segments, Pen.X, Pen.Y, To.X, To.Y);
+               Pen := To;
+            when Quadratic_To =>
+               declare
+                  C : constant Glyph_Point := Mapped (S.Control_1);
+               begin
+                  Add_Quadratic (Segments, Pen.X, Pen.Y, C.X, C.Y, To.X, To.Y);
+               end;
+               Pen := To;
+            when Cubic_To =>
+               declare
+                  C1 : constant Glyph_Point := Mapped (S.Control_1);
+                  C2 : constant Glyph_Point := Mapped (S.Control_2);
+               begin
+                  Add_Cubic (Segments, Pen.X, Pen.Y, C1.X, C1.Y, C2.X, C2.Y, To.X, To.Y);
+               end;
+               Pen := To;
+            when Close_Path =>
+               Close;
+         end case;
+      end Each;
+   begin
+      Prepare_Buffers;
+      Glyph_Outline (F, Glyph_Index, Budget, Each'Access);
+      Close;
+
+      if not Segments.Is_Empty then
+         Fill_Segments
+           (A       => A,
+            Atlas_X => Atlas_X,
+            Atlas_Y => Atlas_Y,
+            Glyph_W => Glyph_W,
+            Glyph_H => Glyph_H,
+            X_Min   => X_Min,
+            Y_Max   => Y_Max,
+            Scale   => Scale);
+      end if;
+
+      return True;
+   exception
+      when others =>
+         return False;
+   end Rasterize_Outline_Glyph;
 
    function Rasterize_Glyph
      (F           : Textrender.Fonts.Font;
@@ -749,6 +901,21 @@ package body Textrender.Rasterizer is
    begin
       if Glyph_Index >= Textrender.Fonts.Num_Glyphs (F) then
          return False;
+      end if;
+
+      if Textrender.Fonts.Outlines (F) in Textrender.Fonts.CFF_Outlines | Textrender.Fonts.CFF2_Outlines then
+         return Rasterize_Outline_Glyph
+           (F           => F,
+            A           => A,
+            Glyph_Index => Glyph_Index,
+            Atlas_X     => Atlas_X,
+            Atlas_Y     => Atlas_Y,
+            Glyph_W     => Glyph_W,
+            Glyph_H     => Glyph_H,
+            X_Min       => X_Min,
+            Y_Max       => Y_Max,
+            Pixel_Size  => Pixel_Size,
+            Transform   => Transform);
       end if;
 
       if not Textrender.Fonts.Glyph_Data_Range

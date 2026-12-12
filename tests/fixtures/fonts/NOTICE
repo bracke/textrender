@@ -1,0 +1,22 @@
+Test fixtures only: these fonts are not part of textrender and are not built
+into it. They are copied from imagelib's tests (tests/fixtures/fontdata/fonts
+in https://github.com/bracke/imagelib, written there by tests/make_fonts.py);
+ImagelibCollection.otc is made from three of them by make_collection.py here.
+
+ImagelibCIDTest.otf, ImagelibTruncated10.otf, ImagelibTruncated50.otf,
+ImagelibTruncated90.otf, and face 2 of ImagelibCollection.otc
+  A subset (eight characters) of Harano Aji Gothic Regular, ver. 20231009,
+  https://github.com/trueroad/HaranoAjiFonts, itself derived from Adobe's
+  Source Han Sans. Copyright (C) 2019-2023 Masamichi Hosoda; Copyright
+  2014-2021 Adobe (http://www.adobe.com/). Licensed under the SIL Open Font
+  License 1.1 (OFL-HaranoAji.txt beside this file); the fonts declare no
+  Reserved Font Name. Renamed, and the Truncated ones cut short inside their
+  CFF table on purpose.
+
+ImagelibCFF2Test.otf, ImagelibSeacTest.otf, ImagelibHostile.otf, and faces 0
+and 1 of ImagelibCollection.otc
+  Drawn by imagelib's tests/make_fonts.py (rectangles and ellipses), under
+  imagelib's MIT licence (Copyright Bent Bracke). ImagelibHostile.otf holds
+  hostile charstrings on purpose: endless recursion, stack overflow,
+  exponential subroutine fan-out, a hint mask past the end, nonsense
+  operators, seac of seac.

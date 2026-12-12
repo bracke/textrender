@@ -6,6 +6,8 @@ with Ada.Streams;
 with Ada.Streams.Stream_IO;
 with Ada.Unchecked_Deallocation;
 
+with Textrender.Fonts.CFF;
+
 package body Textrender.Fonts is
 
    procedure Free is new Ada.Unchecked_Deallocation
@@ -132,6 +134,438 @@ package body Textrender.Fonts is
       return (Value / Mask) mod 2 = 1;
    end Bit_Set;
 
+   ---------------------------------------------------------------------------
+   --  Outlines
+   ---------------------------------------------------------------------------
+
+   function Outlines (F : Font) return Outline_Format is
+     (if F.Is_Loaded then F.Outline_Kind else No_Outlines);
+
+   function Advance_Width
+     (F           : Font;
+      Glyph_Index : Natural) return Natural is
+   begin
+      if not F.Is_Loaded or else Glyph_Index >= F.Num_Glyphs_V or else F.Number_Of_HMetrics_V = 0 then
+         return 0;
+      end if;
+      return Safe_U16 (F, F.Hmtx_Table.Offset + 4 * Natural'Min (Glyph_Index, F.Number_Of_HMetrics_V - 1));
+   end Advance_Width;
+
+   --  A table of the face, found as long as it starts inside the file, its
+   --  length cut at the end of the file.
+   function Find_Table_In_File
+     (F   : Font;
+      Tag : String) return Table_Info
+   is
+      Num_Tables : Natural;
+      Record_Off : Natural;
+   begin
+      if Tag'Length /= 4 or else not Has_Bytes (F, F.Sfnt_Base, 12) then
+         return (others => <>);
+      end if;
+
+      Num_Tables := Natural'Min (U16 (F, F.Sfnt_Base + 4), 512);
+
+      for I in 0 .. Num_Tables - 1 loop
+         Record_Off := F.Sfnt_Base + 12 + I * 16;
+         exit when not Has_Bytes (F, Record_Off, 16);
+
+         if Tag_Matches (F, Record_Off, Tag (Tag'First), Tag (Tag'First + 1), Tag (Tag'First + 2),
+                         Tag (Tag'First + 3))
+         then
+            declare
+               Offset : constant Natural := Safe_U32 (F, Record_Off + 8);
+               Length : constant Natural := Safe_U32 (F, Record_Off + 12);
+            begin
+               if Length = 0 or else Offset = 0 or else not Has_Bytes (F, Offset, 1) then
+                  return (others => <>);
+               end if;
+               return (Found  => True,
+                       Offset => Offset,
+                       Length => Natural'Min (Length, Font_Size (F) - Offset));
+            end;
+         end if;
+      end loop;
+
+      return (others => <>);
+   end Find_Table_In_File;
+
+   function Table_Offset
+     (F   : Font;
+      Tag : String) return Natural is
+   begin
+      return (if F.Is_Loaded then Find_Table_In_File (F, Tag).Offset else 0);
+   end Table_Offset;
+
+   function Table_Length
+     (F   : Font;
+      Tag : String) return Natural is
+   begin
+      return (if F.Is_Loaded then Find_Table_In_File (F, Tag).Length else 0);
+   end Table_Length;
+
+   --  Where a glyph's glyf data lies, checked against the glyf table.
+   function Checked_Glyph_Range
+     (F           : Font;
+      Glyph_Index : Natural;
+      First, Last : out Natural) return Boolean
+   is
+      Start, Stop : Natural;
+   begin
+      First := 0;
+      Last := 0;
+      if Glyph_Index >= F.Num_Glyphs_V or else not F.Glyf_Table.Found then
+         return False;
+      end if;
+      if F.Index_To_Loc_Format_V = 1 then
+         Start := Safe_U32 (F, F.Loca_Table.Offset + 4 * Glyph_Index);
+         Stop := Safe_U32 (F, F.Loca_Table.Offset + 4 * Glyph_Index + 4);
+      else
+         Start := 2 * Safe_U16 (F, F.Loca_Table.Offset + 2 * Glyph_Index);
+         Stop := 2 * Safe_U16 (F, F.Loca_Table.Offset + 2 * Glyph_Index + 2);
+      end if;
+      if Start > Stop or else Stop > F.Glyf_Table.Length then
+         return False;
+      end if;
+      First := F.Glyf_Table.Offset + Start;
+      Last := F.Glyf_Table.Offset + Stop;
+      return True;
+   end Checked_Glyph_Range;
+
+   --  A TrueType glyph's outline: each contour's quadratic splines, a point
+   --  midway between two off-curve points implied; a composite's components
+   --  each placed and transformed.
+   procedure TrueType_Outline
+     (F      : Font;
+      Glyph  : Natural;
+      M      : Outline_Matrix;
+      Emit   : not null access procedure (Segment : Outline_Segment);
+      Budget : in out Natural)
+   is
+      subtype Real is Long_Float;
+
+      function U8 (F : Font; Offset : Natural) return Natural renames Safe_U8;
+      function U16 (F : Font; Offset : Natural) return Natural renames Safe_U16;
+      function I16 (F : Font; Offset : Natural) return Integer renames Safe_I16;
+
+      procedure Glyph_Outline (G : Natural; T : Outline_Matrix; Depth : Natural) is
+         First, Last : Natural;
+      begin
+         if Depth > 8 or else not Checked_Glyph_Range (F, G, First, Last) or else Last <= First
+           or else not Has_Bytes (F, First, 10)
+         then
+            return;
+         end if;
+         declare
+            Contours : constant Integer := I16 (F, First);
+         begin
+            if Contours >= 0 then
+               declare
+                  Ends_At : constant Natural := First + 10;
+                  Count   : constant Natural := (if Contours = 0 then 0 else U16 (F, Ends_At + 2 * (Contours - 1)) + 1);
+                  Code    : constant Natural := Ends_At + 2 * Contours;
+                  Flags_At : Natural;
+                  type Point_Data is record
+                     X, Y : Integer := 0;
+                     On   : Boolean := True;
+                  end record;
+                  type Point_Array is array (Natural range <>) of Point_Data;
+               begin
+                  if Count = 0 or else Count > Budget or else Count > 65_535 then
+                     return;
+                  end if;
+                  Budget := Budget - Count;
+                  Flags_At := Code + 2 + U16 (F, Code);
+                  declare
+                     Points : Point_Array (0 .. Count - 1);
+                     Flags  : array (0 .. Count - 1) of Natural := [others => 0];
+                     Pos    : Natural := Flags_At;
+                     I      : Natural := 0;
+                     V      : Integer := 0;
+                  begin
+                     while I < Count loop
+                        declare
+                           Flag   : constant Natural := U8 (F, Pos);
+                           Repeat : Natural := 0;
+                        begin
+                           Pos := Pos + 1;
+                           if (Flag / 8) mod 2 = 1 then
+                              Repeat := U8 (F, Pos);
+                              Pos := Pos + 1;
+                           end if;
+                           for K in 0 .. Repeat loop
+                              exit when I >= Count;
+                              Flags (I) := Flag;
+                              I := I + 1;
+                           end loop;
+                        end;
+                     end loop;
+                     for K in 0 .. Count - 1 loop
+                        declare
+                           Flag : constant Natural := Flags (K);
+                        begin
+                           if (Flag / 2) mod 2 = 1 then
+                              V := V + (if (Flag / 16) mod 2 = 1 then U8 (F, Pos)
+                                        else -U8 (F, Pos));
+                              Pos := Pos + 1;
+                           elsif (Flag / 16) mod 2 = 0 then
+                              V := V + I16 (F, Pos);
+                              Pos := Pos + 2;
+                           end if;
+                           Points (K).X := V;
+                           Points (K).On := Flag mod 2 = 1;
+                        end;
+                     end loop;
+                     V := 0;
+                     for K in 0 .. Count - 1 loop
+                        declare
+                           Flag : constant Natural := Flags (K);
+                        begin
+                           if (Flag / 4) mod 2 = 1 then
+                              V := V + (if (Flag / 32) mod 2 = 1 then U8 (F, Pos)
+                                        else -U8 (F, Pos));
+                              Pos := Pos + 1;
+                           elsif (Flag / 32) mod 2 = 0 then
+                              V := V + I16 (F, Pos);
+                              Pos := Pos + 2;
+                           end if;
+                           Points (K).Y := V;
+                        end;
+                     end loop;
+                     declare
+                        Start : Natural := 0;
+                     begin
+                        for C in 0 .. Contours - 1 loop
+                           declare
+                              Stop : constant Natural := Natural'Min (Count - 1, U16 (F, Ends_At + 2 * C));
+                              N    : constant Integer := Stop - Start + 1;
+
+                              function At_Index (K : Natural) return Outline_Point is
+                                (Apply (T, (Real (Points (Start + K mod N).X), Real (Points (Start + K mod N).Y))));
+                              function Is_On (K : Natural) return Boolean is (Points (Start + K mod N).On);
+
+                              First_On : Integer := -1;
+                              Begin_P  : Outline_Point;
+                              Control  : Outline_Point;
+                              Pending  : Boolean := False;
+
+                              procedure Quad (Ctrl, To : Outline_Point) is
+                              begin
+                                 Emit ((Kind => Quadratic_To, Control_1 => Ctrl, To => To, others => <>));
+                              end Quad;
+                           begin
+                              if N >= 1 and then Stop >= Start then
+                                 for K in 0 .. N - 1 loop
+                                    if Is_On (K) then
+                                       First_On := K;
+                                       exit;
+                                    end if;
+                                 end loop;
+                                 if First_On < 0 then
+                                    --  All off-curve: start midway between
+                                    --  the first two.
+                                    Begin_P := ((At_Index (0).X + At_Index (1).X) / 2.0,
+                                                (At_Index (0).Y + At_Index (1).Y) / 2.0);
+                                    Emit ((Kind => Move_To, To => Begin_P, others => <>));
+                                    Control := At_Index (1);
+                                    for K in 2 .. N + 1 loop
+                                       declare
+                                          Q : constant Outline_Point := At_Index (K);
+                                       begin
+                                          Quad (Control, ((Control.X + Q.X) / 2.0, (Control.Y + Q.Y) / 2.0));
+                                          Control := Q;
+                                       end;
+                                    end loop;
+                                 else
+                                    Begin_P := At_Index (First_On);
+                                    Emit ((Kind => Move_To, To => Begin_P, others => <>));
+                                    for J in 1 .. N loop
+                                       declare
+                                          K : constant Natural := First_On + J;
+                                          Q : constant Outline_Point := At_Index (K);
+                                       begin
+                                          if Is_On (K) then
+                                             if Pending then
+                                                Quad (Control, Q);
+                                                Pending := False;
+                                             elsif J < N then
+                                                Emit ((Kind => Line_To, To => Q, others => <>));
+                                             end if;
+                                          elsif Pending then
+                                             Quad (Control, ((Control.X + Q.X) / 2.0, (Control.Y + Q.Y) / 2.0));
+                                             Control := Q;
+                                          else
+                                             Control := Q;
+                                             Pending := True;
+                                          end if;
+                                       end;
+                                    end loop;
+                                    if Pending then
+                                       Quad (Control, Begin_P);
+                                    end if;
+                                 end if;
+                                 Emit ((Kind => Close_Path, others => <>));
+                              end if;
+                              Start := Stop + 1;
+                           end;
+                           exit when Start >= Count;
+                        end loop;
+                     end;
+                  end;
+               end;
+            else
+               --  A composite: its components, each placed and transformed.
+               declare
+                  Pos  : Natural := First + 10;
+                  More : Boolean := True;
+                  Components : Natural := 0;
+               begin
+                  while More and then Components < 64 loop
+                     Components := Components + 1;
+                     declare
+                        Flags : constant Natural := U16 (F, Pos);
+                        Index : constant Natural := U16 (F, Pos + 2);
+                        DX, DY : Integer := 0;
+                        A, B, C, D : Real := 1.0;
+                        Is_XY : constant Boolean := (Flags / 2) mod 2 = 1;
+
+                        function F2Dot14 (At_Offset : Natural) return Real is (Real (I16 (F, At_Offset)) / 16_384.0);
+                     begin
+                        B := 0.0;
+                        C := 0.0;
+                        Pos := Pos + 4;
+                        if Flags mod 2 = 1 then
+                           DX := I16 (F, Pos);
+                           DY := I16 (F, Pos + 2);
+                           Pos := Pos + 4;
+                        else
+                           DX := U8 (F, Pos);
+                           DY := U8 (F, Pos + 1);
+                           if DX >= 128 then
+                              DX := DX - 256;
+                           end if;
+                           if DY >= 128 then
+                              DY := DY - 256;
+                           end if;
+                           Pos := Pos + 2;
+                        end if;
+                        if not Is_XY then
+                           --  Points matched rather than offsets: not placed.
+                           DX := 0;
+                           DY := 0;
+                        end if;
+                        if (Flags / 8) mod 2 = 1 then
+                           A := F2Dot14 (Pos);
+                           D := A;
+                           Pos := Pos + 2;
+                        elsif (Flags / 64) mod 2 = 1 then
+                           A := F2Dot14 (Pos);
+                           D := F2Dot14 (Pos + 2);
+                           Pos := Pos + 4;
+                        elsif (Flags / 128) mod 2 = 1 then
+                           A := F2Dot14 (Pos);
+                           B := F2Dot14 (Pos + 2);
+                           C := F2Dot14 (Pos + 4);
+                           D := F2Dot14 (Pos + 6);
+                           Pos := Pos + 8;
+                        end if;
+                        Glyph_Outline (Index, T * (A, B, C, D, Real (DX), Real (DY)), Depth + 1);
+                        More := (Flags / 32) mod 2 = 1;
+                     end;
+                  end loop;
+               end;
+            end if;
+         end;
+      end Glyph_Outline;
+   begin
+      Glyph_Outline (Glyph, M, 0);
+   end TrueType_Outline;
+
+   procedure Glyph_Outline
+     (F           : Font;
+      Glyph_Index : Natural;
+      Budget      : in out Natural;
+      Emit        : not null access procedure (Segment : Outline_Segment);
+      Transform   : Outline_Matrix := Outline_Identity) is
+   begin
+      if not F.Is_Loaded then
+         return;
+      end if;
+      case F.Outline_Kind is
+         when CFF_Outlines | CFF2_Outlines =>
+            Textrender.Fonts.CFF.Outline (F, Glyph_Index, Transform, Emit, Budget);
+         when TrueType_Outlines =>
+            TrueType_Outline (F, Glyph_Index, Transform, Emit, Budget);
+         when No_Outlines =>
+            null;
+      end case;
+   exception
+      when others =>
+         null;
+   end Glyph_Outline;
+
+   --  The most points read for a CFF glyph's bounds.
+   Bounds_Budget : constant := 200_000;
+
+   --  A CFF glyph's bounds: those of its points, control points included,
+   --  out to whole font units. A glyph that draws nothing has empty bounds.
+   function CFF_Glyph_Bounds
+     (F           : Font;
+      Glyph_Index : Natural) return Glyph_Bounds
+   is
+      Budget : Natural := Bounds_Budget;
+      Any    : Boolean := False;
+      X0, Y0 : Long_Float := 0.0;
+      X1, Y1 : Long_Float := 0.0;
+
+      procedure Take (P : Outline_Point) is
+      begin
+         if not Any then
+            X0 := P.X;
+            X1 := P.X;
+            Y0 := P.Y;
+            Y1 := P.Y;
+            Any := True;
+         else
+            X0 := Long_Float'Min (X0, P.X);
+            X1 := Long_Float'Max (X1, P.X);
+            Y0 := Long_Float'Min (Y0, P.Y);
+            Y1 := Long_Float'Max (Y1, P.Y);
+         end if;
+      end Take;
+
+      procedure Each (S : Outline_Segment) is
+      begin
+         case S.Kind is
+            when Move_To | Line_To =>
+               Take (S.To);
+            when Quadratic_To =>
+               Take (S.Control_1);
+               Take (S.To);
+            when Cubic_To =>
+               Take (S.Control_1);
+               Take (S.Control_2);
+               Take (S.To);
+            when Close_Path =>
+               null;
+         end case;
+      end Each;
+
+      Limit : constant Long_Float := 32_000.0;
+   begin
+      Glyph_Outline (F, Glyph_Index, Budget, Each'Access);
+      if not Any then
+         return (others => <>);
+      end if;
+      return (X_Min => Integer (Long_Float'Floor (Long_Float'Max (-Limit, X0))),
+              Y_Min => Integer (Long_Float'Floor (Long_Float'Max (-Limit, Y0))),
+              X_Max => Integer (Long_Float'Ceiling (Long_Float'Min (Limit, X1))),
+              Y_Max => Integer (Long_Float'Ceiling (Long_Float'Min (Limit, Y1))));
+   exception
+      when others =>
+         return (others => <>);
+   end CFF_Glyph_Bounds;
+
    function Find_Table
      (F          : Font;
       A, B, C, D : Character;
@@ -201,7 +635,8 @@ package body Textrender.Fonts is
       First := 0;
       Last  := 0;
 
-      if Glyph_Index >= F.Num_Glyphs_V then
+      --  A CFF font has no glyf data.
+      if Glyph_Index >= F.Num_Glyphs_V or else F.Outline_Kind in CFF_Outlines | CFF2_Outlines then
          return False;
       end if;
 
@@ -232,7 +667,7 @@ package body Textrender.Fonts is
       Has_XY_Scale : Boolean;
       Has_2x2      : Boolean;
    begin
-      if Depth > Max_Composite_Depth then
+      if Depth > Max_Composite_Depth or else F.Outline_Kind in CFF_Outlines | CFF2_Outlines then
          return Glyph_Index;
       end if;
 
@@ -315,6 +750,11 @@ package body Textrender.Fonts is
 
       if Glyph_Index >= F.Num_Glyphs_V then
          return False;
+      end if;
+
+      if F.Outline_Kind in CFF_Outlines | CFF2_Outlines then
+         B := CFF_Glyph_Bounds (F, Glyph_Index);
+         return True;
       end if;
 
       G0 := Glyph_Offset (F, Glyph_Index);
@@ -623,6 +1063,21 @@ package body Textrender.Fonts is
       Have_4  : Boolean := False;
       Have_6  : Boolean := False;
       Have_12 : Boolean := False;
+
+      --  A symbol font's map (Windows platform, symbol encoding), tried
+      --  last: it maps its characters where a symbol font puts them, at
+      --  U+F000 and up, so a character below 256 is tried there too.
+      Symbol        : Natural := 0;
+      Symbol_Format : Natural := 0;
+      Have_Symbol   : Boolean := False;
+
+      function Lookup_Symbol (Code : Codepoint) return Boolean is
+        (case Symbol_Format is
+            when 0 => Lookup_Cmap_Format_0 (F, Symbol, Code, Glyph),
+            when 4 => Lookup_Cmap_Format_4 (F, Symbol, Code, Glyph),
+            when 6 => Lookup_Cmap_Format_6 (F, Symbol, Code, Glyph),
+            when 12 => Lookup_Cmap_Format_12 (F, Symbol, Code, Glyph),
+            when others => False);
    begin
       Glyph := 0;
 
@@ -670,6 +1125,12 @@ package body Textrender.Fonts is
                Best_0 := Subtable;
                Have_0 := True;
             end if;
+
+            if Platform_ID = 3 and then Encoding_ID = 0 and then Format in 0 | 4 | 6 | 12 then
+               Symbol := Subtable;
+               Symbol_Format := Format;
+               Have_Symbol := True;
+            end if;
          end if;
       end loop;
 
@@ -686,6 +1147,12 @@ package body Textrender.Fonts is
       end if;
 
       if Have_0 and then Lookup_Cmap_Format_0 (F, Best_0, C, Glyph) then
+         return True;
+      end if;
+
+      if Have_Symbol
+        and then (Lookup_Symbol (C) or else (C < 256 and then Lookup_Symbol (C + 16#F000#)))
+      then
          return True;
       end if;
 
@@ -1469,7 +1936,8 @@ package body Textrender.Fonts is
    function Is_Bitmap_Only (F : Font) return Boolean is
    begin
       return Has_Colour_Bitmaps (F)
-        and then not (F.Loca_Table.Found and then F.Glyf_Table.Found);
+        and then not (F.Loca_Table.Found and then F.Glyf_Table.Found)
+        and then F.Outline_Kind not in CFF_Outlines | CFF2_Outlines;
    end Is_Bitmap_Only;
 
    --  A signed byte read as Ada sees it: CBDT's small metrics store bearings as
@@ -1868,7 +2336,31 @@ package body Textrender.Fonts is
          F.Glyf_Table := Info;
       end if;
 
-      if not (F.Loca_Table.Found and then F.Glyf_Table.Found)
+      if F.Loca_Table.Found and then F.Glyf_Table.Found then
+         F.Outline_Kind := TrueType_Outlines;
+      else
+         --  PostScript outlines: a CFF table, or a CFF2 one. The table is
+         --  taken as far as the file holds it, as every read of it is bounded.
+         declare
+            Table     : Table_Info := Find_Table_In_File (F, "CFF ");
+            Version_2 : Boolean := False;
+         begin
+            if not Table.Found then
+               Table := Find_Table_In_File (F, "CFF2");
+               Version_2 := Table.Found;
+            end if;
+
+            if Table.Found then
+               Textrender.Fonts.CFF.Parse (F, Table.Offset, Version_2);
+
+               if F.CFF.Present then
+                  F.Outline_Kind := (if Version_2 then CFF2_Outlines else CFF_Outlines);
+               end if;
+            end if;
+         end;
+      end if;
+
+      if F.Outline_Kind = No_Outlines
         and then not Has_Colour_Bitmaps (F)
       then
          --  Nothing to draw with: no outlines and no bitmaps either.
@@ -1897,7 +2389,9 @@ package body Textrender.Fonts is
 
       F.Index_To_Loc_Format_V := I16 (F, F.Head_Table.Offset + 50);
 
-      if F.Index_To_Loc_Format_V /= 0
+      --  Only glyf has a loca for the format to describe.
+      if F.Outline_Kind not in CFF_Outlines | CFF2_Outlines
+        and then F.Index_To_Loc_Format_V /= 0
         and then F.Index_To_Loc_Format_V /= 1
       then
          return False;
@@ -1919,9 +2413,57 @@ package body Textrender.Fonts is
       return True;
    end Parse_Tables;
 
+   function Face_Count (Path : String) return Natural is
+      use Ada.Streams;
+      use Ada.Streams.Stream_IO;
+
+      File   : File_Type;
+      Header : Stream_Element_Array (1 .. 12);
+      Last   : Stream_Element_Offset;
+
+      function At_Byte (I : Natural) return Natural is (Natural (Header (Stream_Element_Offset (I + 1))));
+      function Tag_Is (Tag : String) return Boolean is
+        (for all I in 0 .. 3 => At_Byte (I) = Character'Pos (Tag (Tag'First + I)));
+   begin
+      if Path'Length = 0 or else not Ada.Directories.Exists (Path) then
+         return 0;
+      end if;
+
+      Open (File => File, Mode => In_File, Name => Path);
+      Read (File => File, Item => Header, Last => Last);
+      Close (File);
+
+      if Last < Header'Last then
+         return 0;
+      elsif Tag_Is ("ttcf") then
+         --  A collection: its face count, as far as a Natural holds it.
+         return (if At_Byte (8) >= 128 then 0
+                 else At_Byte (8) * 16#1000000# + At_Byte (9) * 16#10000# + At_Byte (10) * 16#100# + At_Byte (11));
+      elsif Tag_Is ("OTTO") or else Tag_Is ("true") or else Tag_Is ("typ1")
+        or else (At_Byte (0) = 0 and then At_Byte (1) = 1 and then At_Byte (2) = 0 and then At_Byte (3) = 0)
+      then
+         return 1;
+      end if;
+      return 0;
+   exception
+      when others =>
+         if Is_Open (File) then
+            Close (File);
+         end if;
+         return 0;
+   end Face_Count;
+
    function Load
      (F    : in out Font;
-      Path : String) return Load_Result
+      Path : String) return Load_Result is
+   begin
+      return Load (F, Path, Face_Index => 0);
+   end Load;
+
+   function Load
+     (F          : in out Font;
+      Path       : String;
+      Face_Index : Natural) return Load_Result
    is
       use Ada.Streams;
       use Ada.Streams.Stream_IO;
@@ -1993,15 +2535,25 @@ package body Textrender.Fonts is
       end;
 
       --  A .ttc collection begins with the tag "ttcf". The real font offset tables are
-      --  listed after a 12-byte header, and the first is what we render with -- one face
-      --  is all the editor asks of it.
+      --  listed after a 12-byte header, numFonts of them; Face_Index picks one.
       if Has_Bytes (F, 0, 16)
         and then Character'Val (F.Data (F.Data'First)) = 't'
         and then Character'Val (F.Data (F.Data'First + 1)) = 't'
         and then Character'Val (F.Data (F.Data'First + 2)) = 'c'
         and then Character'Val (F.Data (F.Data'First + 3)) = 'f'
       then
-         F.Sfnt_Base := U32 (F, 12);
+         if Face_Index > 0
+           and then (Face_Index >= U32 (F, 8) or else not Has_Bytes (F, 12 + 4 * Face_Index, 4))
+         then
+            Reset (F);
+            return Load_Failed;
+         end if;
+
+         F.Sfnt_Base := U32 (F, 12 + 4 * Face_Index);
+      elsif Face_Index > 0 then
+         --  A single font has only face 0.
+         Reset (F);
+         return Load_Failed;
       end if;
 
       if not Parse_Tables (F) then

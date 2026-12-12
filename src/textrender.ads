@@ -3,8 +3,8 @@
 --
 --  Overview
 --  --------
---  Textrender is a minimal TrueType glyph rasterization library designed for
---  grid-based, monospaced text editors.
+--  Textrender is a minimal TrueType and OpenType glyph rasterization library
+--  designed for grid-based, monospaced text editors.
 --
 --  The library converts Unicode codepoints into alpha-masked glyph bitmaps
 --  stored in a single atlas. It also provides the metrics required to place
@@ -41,6 +41,13 @@
 --  -----
 --  Textrender supports:
 --  - TrueType outlines (glyf/loca)
+--  - CFF and CFF2 outlines (OpenType .otf): Type 2 charstrings with
+--    subroutines, CID-keyed fonts, seac accents, and a CFF2 variable font
+--    at its default instance; hints are ignored
+--  - Every face of a .ttc/.otc collection (Textrender.Fonts.Load with a
+--    face index, Face_Count)
+--  - A glyph's outline as path segments in font units
+--    (Textrender.Fonts.Glyph_Outline), for callers drawing it themselves
 --  - Unicode mapping via cmap
 --  - Composite glyphs with transforms
 --  - Grayscale anti-aliasing
@@ -58,8 +65,8 @@
 --
 --  Textrender does not support:
 --  - Kerning or shaping (GSUB/GPOS)
---  - CFF/CFF2 outlines
---  - Hinting bytecode
+--  - Variable font instances other than the default
+--  - Hinting bytecode and CFF hints
 --  - Subpixel (LCD) rendering
 --  - Complex text layout
 --
@@ -177,9 +184,10 @@ package Textrender is
    --  State is released automatically when the Renderer goes out of scope.
    type Renderer is tagged limited private;
 
-   --  Load a TrueType font and initialize the glyph atlas for R.
+   --  Load a TrueType or OpenType font and initialize the glyph atlas for R.
    --
-   --  Path must refer to a supported TrueType font file.
+   --  Path must refer to a supported font file: TrueType or CFF/CFF2
+   --  outlines, or colour bitmaps; of a collection, the first face.
    --
    --  Pixel_Size controls rasterization scale.
    --
@@ -213,7 +221,7 @@ package Textrender is
    --  monospace primary plus symbol/CJK fallbacks without the whole frame ever
    --  flipping to a proportional face.
    --
-   --  Returns Font_Load_Failed if Path cannot be loaded as a TrueType font.
+   --  Returns Font_Load_Failed if Path cannot be loaded as a font.
    function Add_Fallback_Font
      (R    : in out Renderer;
       Path : String) return Status_Code;

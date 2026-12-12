@@ -1652,9 +1652,8 @@ package body Textrender.BasicTests is
       --  It must return a definite status, not crash. Reading the whole file onto the
       --  stack overflowed it on a large collection, and a mis-parsed "ttcf" header sent the
       --  reader off into nonsense -- both took the program down rather than failing. A
-      --  TrueType collection (macOS Menlo) loads and renders; a CFF one (Noto CJK) is a
-      --  clean Font_Load_Failed, because textrender does not do CFF outlines. Either is a
-      --  pass here; a crash is the only failure.
+      --  TrueType collection (macOS Menlo) and a CFF one (Noto CJK) both load and render;
+      --  a clean Font_Load_Failed would also pass here; a crash is the only failure.
       Assert
         (Status in Textrender.Success | Textrender.Font_Load_Failed,
          "a .ttc collection loads cleanly or fails cleanly, but does not crash");

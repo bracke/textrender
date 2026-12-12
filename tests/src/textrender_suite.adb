@@ -1,5 +1,6 @@
 with AUnit.Test_Cases;
 with Textrender.BasicTests;
+with Textrender.OutlineTests;
 
 package body Textrender_Suite is
 
@@ -8,6 +9,7 @@ package body Textrender_Suite is
       Ret : constant Access_Test_Suite := new Test_Suite;
    begin
       Ret.Add_Test (Test_Case_Access'(new Textrender.BasicTests.Textrender_Basic_Case));
+      Ret.Add_Test (Test_Case_Access'(new Textrender.OutlineTests.Textrender_Outline_Case));
 
       return Ret;
    end Suite;

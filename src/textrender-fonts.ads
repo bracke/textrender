@@ -271,6 +271,154 @@ package Textrender.Fonts is
      (F      : Font;
       Offset : Natural) return Integer;
 
+   --  Faces
+   --  -----
+   --  A .ttc or .otc collection holds several faces in one file. Load (F, Path)
+   --  opens the first; these open any of them.
+
+   --  How many faces a font file holds: the collection's count for a .ttc or
+   --  .otc, 1 for a single font, 0 when the file cannot be read or is not a
+   --  font. The faces are not opened, so one counted may still fail to load.
+   --
+   --  @param Path The font file.
+   --  @return The number of faces.
+   function Face_Count (Path : String) return Natural;
+
+   --  Load face Face_Index of a font file, counted from 0: a collection's
+   --  faces in its order; a single font has only face 0.
+   --
+   --  @param F The font, reset first.
+   --  @param Path The font file.
+   --  @param Face_Index Which face.
+   --  @return Loaded, Load_Failed (also when the file has no such face), or
+   --  Invalid_Input for an empty path.
+   function Load
+     (F          : in out Font;
+      Path       : String;
+      Face_Index : Natural) return Load_Result;
+
+   --  Outlines
+   --  --------
+   --  A face draws with TrueType quadratic outlines (glyf) or, in an OpenType
+   --  font with PostScript outlines, CFF or CFF2 Type 2 charstrings: cubic
+   --  curves, subroutines, CID-keyed font dicts with FDSelect, seac accents,
+   --  and a CFF2 variable font's blends at its default instance. Hints are
+   --  ignored. A colour bitmap font may have none.
+   type Outline_Format is
+     (No_Outlines,
+      TrueType_Outlines,
+      CFF_Outlines,
+      CFF2_Outlines);
+
+   --  Which outlines a loaded font draws with.
+   --
+   --  @param F The font.
+   --  @return The format; No_Outlines when F is not loaded or has bitmaps only.
+   function Outlines (F : Font) return Outline_Format;
+
+   --  A glyph's advance width as hmtx gives it, in font units, reading
+   --  nothing else (Lookup_Glyph takes a composite glyph's from the component
+   --  it names with USE_MY_METRICS).
+   --
+   --  @param F The font.
+   --  @param Glyph_Index The glyph.
+   --  @return The advance; 0 when F is not loaded or has no such glyph.
+   function Advance_Width
+     (F           : Font;
+      Glyph_Index : Natural) return Natural;
+
+   --  Where one of the face's tables starts in the font's bytes, for a caller
+   --  reading a table this crate does not (GSUB, GPOS, GDEF, kern, name...)
+   --  through Byte_At, U16 and I16 after Has_Bytes. A table whose directory
+   --  entry runs past the end of the file is still given, as far as the file
+   --  goes.
+   --
+   --  @param F The font.
+   --  @param Tag The table's four-character tag, such as "GSUB".
+   --  @return Its offset in the file; 0 when the face has no such table.
+   function Table_Offset
+     (F   : Font;
+      Tag : String) return Natural;
+
+   --  How many bytes of one of the face's tables are in the file.
+   --
+   --  @param F The font.
+   --  @param Tag The table's four-character tag.
+   --  @return Its length, cut at the end of the file; 0 when it has none.
+   function Table_Length
+     (F   : Font;
+      Tag : String) return Natural;
+
+   --  A point of an outline.
+   type Outline_Point is record
+      X : Long_Float := 0.0;
+      Y : Long_Float := 0.0;
+   end record;
+
+   --  An affine map applied to an outline's points as they are read:
+   --  X' = A X + C Y + E, Y' = B X + D Y + F. The identity gives font units,
+   --  y up.
+   type Outline_Matrix is record
+      A, B, C, D, E, F : Long_Float;
+   end record;
+
+   Outline_Identity : constant Outline_Matrix := (1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+
+   type Segment_Kind is
+     (Move_To,
+      Line_To,
+      Quadratic_To,
+      Cubic_To,
+      Close_Path);
+
+   --  One step of an outline. Move_To starts a contour at To; Line_To draws a
+   --  line to To; Quadratic_To a quadratic Bezier through Control_1 to To;
+   --  Cubic_To a cubic through Control_1 and Control_2 to To; Close_Path closes
+   --  the contour back to where it started. Each step starts where the last
+   --  ended.
+   type Outline_Segment is record
+      Kind      : Segment_Kind := Close_Path;
+      Control_1 : Outline_Point;
+      Control_2 : Outline_Point;
+      To        : Outline_Point;
+   end record;
+
+   --  The most charstring operators one CFF glyph runs, subroutines and seac
+   --  components included; a glyph past it is drawn as far as it got.
+   Max_Charstring_Operators : constant := 50_000;
+
+   --  How deep CFF subroutine calls nest.
+   Max_Subroutine_Nesting : constant := 10;
+
+   --  A glyph's outline, step by step, through Transform.
+   --
+   --  TrueType glyphs come out as lines and quadratics, every contour closed,
+   --  a composite's components placed and transformed (nested at most eight
+   --  deep, 64 components each); CFF and CFF2 glyphs as lines and cubics.
+   --
+   --  Every read is bounded, so a hostile or truncated font draws less, or
+   --  nothing, rather than failing: CFF subroutines nest at most
+   --  Max_Subroutine_Nesting deep, the argument stack holds what the format
+   --  allows (48, or 513 for CFF2), a glyph runs at most
+   --  Max_Charstring_Operators operators, and the points come from Budget.
+   --  A TrueType simple glyph costs its point count, and is skipped whole when
+   --  Budget cannot pay for it; a CFF point costs 1 (3 a cubic), and the glyph
+   --  stops where Budget runs out.
+   --
+   --  @param F The font.
+   --  @param Glyph_Index The glyph.
+   --  @param Budget Points that may still be read; what was read is taken off.
+   --  @param Emit Called with each step, in order.
+   --  @param Transform Applied to every point as it is read, before
+   --  TrueType's implied on-curve points are worked out; the identity gives
+   --  font units.
+   procedure Glyph_Outline
+     (F           : Font;
+      Glyph_Index : Natural;
+      Budget      : in out Natural;
+      Emit        : not null access procedure (Segment : Outline_Segment);
+      Transform   : Outline_Matrix := Outline_Identity);
+
 private
 
    type Font_Buffer is array (Positive range <>) of Interfaces.Unsigned_8;
@@ -280,6 +428,42 @@ private
       Found  : Boolean := False;
       Offset : Natural := 0;
       Length : Natural := 0;
+   end record;
+
+   --  A CFF INDEX: its count, offset size, where its offsets start and where
+   --  its data starts (one byte before the first item, as offsets count
+   --  from 1).
+   type Index_Info is record
+      Count      : Natural := 0;
+      Off_Size   : Natural := 0;
+      Offsets_At : Natural := 0;
+      Data_At    : Natural := 0;
+   end record;
+
+   Max_Font_Dicts : constant := 256;
+   Max_Regions    : constant := 64;
+
+   type Subrs_Array is array (0 .. Max_Font_Dicts - 1) of Index_Info;
+   type Natural_Array is array (Natural range <>) of Natural;
+
+   --  What a CFF or CFF2 table's outlines need, parsed when the font loads.
+   type CFF_Info is record
+      Present      : Boolean := False;
+      Version_2    : Boolean := False;
+      Char_Strings : Index_Info;
+      Global_Subrs : Index_Info;
+      --  The local subroutines of each font dict (a font that is not
+      --  CID-keyed has one), and each one's default vsindex (CFF2).
+      Local_Subrs  : Subrs_Array;
+      VS_Index     : Natural_Array (0 .. Max_Font_Dicts - 1) := [others => 0];
+      FD_Count     : Natural := 1;
+      FD_Select    : Natural := 0;
+      --  The charset's offset (0, 1, 2 for the predefined ones), for seac.
+      Charset      : Natural := 0;
+      --  CFF2: the regions of each item variation data, what a blend's
+      --  deltas are counted by.
+      Regions      : Natural_Array (0 .. Max_Regions - 1) := [others => 0];
+      Region_Sets  : Natural := 0;
    end record;
 
    type Font is record
@@ -309,6 +493,10 @@ private
       Colr_Table : Table_Info;
       Cpal_Table : Table_Info;
 
+      --  What the outlines are, and for CFF and CFF2 what drawing them needs.
+      Outline_Kind : Outline_Format := No_Outlines;
+      CFF          : CFF_Info;
+
       Units_Per_Em_V        : Positive := 1;
       Index_To_Loc_Format_V : Integer := 0;
       Number_Of_HMetrics_V  : Natural := 0;
@@ -318,5 +506,33 @@ private
       Descent_V  : Integer := 0;
       Line_Gap_V : Integer := 0;
    end record;
+
+   --  Reads that answer 0 beyond the end of the font rather than raise, for
+   --  the outline readers, which a hostile or truncated font must not stop.
+   function Safe_U8 (F : Font; Offset : Natural) return Natural is
+     (if Has_Bytes (F, Offset, 1) then Natural (F.Data (Offset + 1)) else 0);
+
+   function Safe_U16 (F : Font; Offset : Natural) return Natural is
+     (if Has_Bytes (F, Offset, 2) then Natural (F.Data (Offset + 1)) * 256 + Natural (F.Data (Offset + 2)) else 0);
+
+   function Safe_I16 (F : Font; Offset : Natural) return Integer is
+     (if Safe_U16 (F, Offset) >= 32_768 then Safe_U16 (F, Offset) - 65_536 else Safe_U16 (F, Offset));
+
+   --  0 also when the value does not fit a Natural.
+   function Safe_U32 (F : Font; Offset : Natural) return Natural is
+     (if Safe_U16 (F, Offset) >= 32_768 then 0 else Safe_U16 (F, Offset) * 65_536 + Safe_U16 (F, Offset + 2));
+
+   --  The map applying R first, then L.
+   function "*" (L, R : Outline_Matrix) return Outline_Matrix is
+     (A => L.A * R.A + L.C * R.B,
+      B => L.B * R.A + L.D * R.B,
+      C => L.A * R.C + L.C * R.D,
+      D => L.B * R.C + L.D * R.D,
+      E => L.A * R.E + L.C * R.F + L.E,
+      F => L.B * R.E + L.D * R.F + L.F);
+
+   --  A point mapped.
+   function Apply (M : Outline_Matrix; P : Outline_Point) return Outline_Point is
+     ((M.A * P.X + M.C * P.Y + M.E, M.B * P.X + M.D * P.Y + M.F));
 
 end Textrender.Fonts;
