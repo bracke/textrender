@@ -318,7 +318,12 @@ package body Textrender is
    end Cap_Height;
 
    function Baseline_In_Cell (R : Renderer) return Float is
-      Cell : constant Float := Float (R.State.Cell_Height_V);
+   begin
+      return Baseline_In_Cell (R, Float (R.State.Cell_Height_V));
+   end Baseline_In_Cell;
+
+   function Baseline_In_Cell (R : Renderer; Cell_Height : Float) return Float is
+      Cell : constant Float := Cell_Height;
       Caps : constant Float := Cap_Height (R);
    begin
       --  The capitals centred, as long as the descenders still end inside

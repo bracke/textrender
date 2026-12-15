@@ -1206,6 +1206,11 @@ package body Textrender.BasicTests is
               - (20.0 - (Textrender.Baseline_In_Cell (R) - Textrender.Cap_Height (R)))) < 0.001,
          "the capitals are centred in the cell");
       Assert
+        (abs (Textrender.Baseline_In_Cell (R, 40.0) - Textrender.Baseline_In_Cell (R)) < 0.001
+         and then abs ((Textrender.Baseline_In_Cell (R, 60.0) - 30.0)
+                       - (30.0 - (Textrender.Baseline_In_Cell (R, 60.0) - Textrender.Cap_Height (R)))) < 0.001,
+         "a cell of any height centres the capitals the same way");
+      Assert
         (Textrender.Cap_Height (R) > 0.5 * 32.0 and then Textrender.Cap_Height (R) < 32.0,
          "a cap height between half and all of the em");
 

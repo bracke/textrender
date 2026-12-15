@@ -256,6 +256,15 @@ package Textrender is
    --  @return The baseline's distance below the cell's top, in pixels.
    function Baseline_In_Cell (R : Renderer) return Float;
 
+   --  Where the baseline sits below the top of a cell Cell_Height pixels
+   --  tall, placed as Baseline_In_Cell (R) places it in the renderer's own
+   --  cell: for a caller whose rows are not the renderer's cell height.
+   --
+   --  @param R The renderer, with its font.
+   --  @param Cell_Height The cell's height, in pixels.
+   --  @return The baseline's offset from the cell's top, in pixels.
+   function Baseline_In_Cell (R : Renderer; Cell_Height : Float) return Float;
+
    --  The height of the font's capitals in pixels: its OS/2 cap height, or
    --  the top of its H, or seven tenths of its em.
    --
