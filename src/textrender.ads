@@ -245,14 +245,23 @@ package Textrender is
    --  Recommended line height in pixels for the font currently loaded in R.
    function Line_Height (R : Renderer) return Float;
 
-   --  Where the baseline sits below a cell's top: the font's line (its
-   --  ascent down to its descent) centred in the cell, so text sits level in
-   --  its row whatever the font. A font whose line is taller than the cell
-   --  starts at the cell's top.
+   --  Where the baseline sits below a cell's top: the font's capitals (its
+   --  OS/2 cap height, or its H) centred in the cell, so text sits level in
+   --  its row whatever the font -- a font's ascent and descent differ too much
+   --  from font to font to centre by. The baseline stays high enough for the
+   --  descenders to end inside the cell, and low enough for the capitals to
+   --  start inside it.
    --
    --  @param R The renderer, with its font and cell height.
    --  @return The baseline's distance below the cell's top, in pixels.
    function Baseline_In_Cell (R : Renderer) return Float;
+
+   --  The height of the font's capitals in pixels: its OS/2 cap height, or
+   --  the top of its H, or seven tenths of its em.
+   --
+   --  @param R The renderer, with its font.
+   --  @return The cap height, in pixels.
+   function Cap_Height (R : Renderer) return Float;
 
    --  Fixed editor grid cell width in pixels.
    function Cell_Width (R : Renderer) return Positive;

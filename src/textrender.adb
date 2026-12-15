@@ -292,9 +292,38 @@ package body Textrender is
         / Float (Textrender.Fonts.Units_Per_Em (R.State.Font));
    end Descent;
 
-   function Baseline_In_Cell (R : Renderer) return Float is
+   function Cap_Height (R : Renderer) return Float is
+      F     : Textrender.Fonts.Font renames R.State.Font;
+      Table : constant Natural := Textrender.Fonts.Table_Offset (F, "OS/2");
+      Units : Integer := 0;
+      H     : Textrender.Fonts.Glyph_Info;
    begin
-      return Float'Max (0.0, (Float (R.State.Cell_Height_V) - (Ascent (R) - Descent (R))) / 2.0) + Ascent (R);
+      --  OS/2 sCapHeight, there from version 2 on.
+      if Table > 0
+        and then Textrender.Fonts.Table_Length (F, "OS/2") >= 90
+        and then Textrender.Fonts.U16 (F, Table) >= 2
+      then
+         Units := Textrender.Fonts.I16 (F, Table + 88);
+      end if;
+      --  Else the top of the font's own H.
+      if Units <= 0
+        and then Textrender.Fonts.Lookup_Glyph (F, Character'Pos ('H'), H) = Textrender.Fonts.Glyph_Found
+      then
+         Units := H.Bounds.Y_Max;
+      end if;
+      if Units <= 0 then
+         Units := Textrender.Fonts.Units_Per_Em (F) * 7 / 10;
+      end if;
+      return Float (Units) * Float (R.State.Pixel_Size) / Float (Textrender.Fonts.Units_Per_Em (F));
+   end Cap_Height;
+
+   function Baseline_In_Cell (R : Renderer) return Float is
+      Cell : constant Float := Float (R.State.Cell_Height_V);
+      Caps : constant Float := Cap_Height (R);
+   begin
+      --  The capitals centred, as long as the descenders still end inside
+      --  the cell, and never above its top.
+      return Float'Max (Caps, Float'Min ((Cell + Caps) / 2.0, Cell + Descent (R)));
    end Baseline_In_Cell;
 
    function Line_Height (R : Renderer) return Float is

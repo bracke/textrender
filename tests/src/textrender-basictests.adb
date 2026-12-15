@@ -1199,12 +1199,15 @@ package body Textrender.BasicTests is
          Cell_Y => Cell_Y);
 
       Baseline := Cell_Y + Textrender.Baseline_In_Cell (R);
-      --  The font's line, ascent to descent, is centred in the 40-pixel cell.
+      --  The capitals are centred in the 40-pixel cell: their top as far
+      --  above its middle as the baseline is below it.
       Assert
-        (abs (Textrender.Baseline_In_Cell (R)
-              - (Float'Max (0.0, (40.0 - (Textrender.Ascent (R) - Textrender.Descent (R))) / 2.0)
-                 + Textrender.Ascent (R))) < 0.001,
-         "the baseline centres the font's line in the cell");
+        (abs ((Textrender.Baseline_In_Cell (R) - 20.0)
+              - (20.0 - (Textrender.Baseline_In_Cell (R) - Textrender.Cap_Height (R)))) < 0.001,
+         "the capitals are centred in the cell");
+      Assert
+        (Textrender.Cap_Height (R) > 0.5 * 32.0 and then Textrender.Cap_Height (R) < 32.0,
+         "a cap height between half and all of the em");
 
       Assert
         (P.X = Cell_X + M.Bearing_X,
