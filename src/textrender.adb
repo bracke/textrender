@@ -292,6 +292,11 @@ package body Textrender is
         / Float (Textrender.Fonts.Units_Per_Em (R.State.Font));
    end Descent;
 
+   function Baseline_In_Cell (R : Renderer) return Float is
+   begin
+      return Float'Max (0.0, (Float (R.State.Cell_Height_V) - (Ascent (R) - Descent (R))) / 2.0) + Ascent (R);
+   end Baseline_In_Cell;
+
    function Line_Height (R : Renderer) return Float is
    begin
       return
@@ -863,7 +868,7 @@ package body Textrender is
       Cell_X : Float;
       Cell_Y : Float) return Glyph_Placement
    is
-      Baseline_Y : constant Float := Cell_Y + Ascent (R);
+      Baseline_Y : constant Float := Cell_Y + Baseline_In_Cell (R);
    begin
       return
         (X => Cell_X + M.Bearing_X,
@@ -1413,7 +1418,7 @@ package body Textrender is
          G :=
            (Width => Dst_W, Height => Dst_H,
             Advance_X => Float (Box_W),
-            Bearing_Y => Ascent (R) - Float ((R.State.Cell_Height_V - Dst_H) / 2),
+            Bearing_Y => Baseline_In_Cell (R) - Float ((R.State.Cell_Height_V - Dst_H) / 2),
             others => <>);
          return True;
       end;
@@ -1705,7 +1710,7 @@ package body Textrender is
                   --  an emoji has no baseline of its own, and centring it in the
                   --  cell is what puts it level with the text beside it.
                   Bearing_Y =>
-                    Ascent (R) - Float ((R.State.Cell_Height_V - Dst_H) / 2),
+                    Baseline_In_Cell (R) - Float ((R.State.Cell_Height_V - Dst_H) / 2),
                   others => <>);
 
                if not Commit_Colour_Tile (R, C, Tile, G) then

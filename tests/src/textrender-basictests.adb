@@ -1198,7 +1198,13 @@ package body Textrender.BasicTests is
          Cell_X => Cell_X,
          Cell_Y => Cell_Y);
 
-      Baseline := Cell_Y + Textrender.Ascent (R);
+      Baseline := Cell_Y + Textrender.Baseline_In_Cell (R);
+      --  The font's line, ascent to descent, is centred in the 40-pixel cell.
+      Assert
+        (abs (Textrender.Baseline_In_Cell (R)
+              - (Float'Max (0.0, (40.0 - (Textrender.Ascent (R) - Textrender.Descent (R))) / 2.0)
+                 + Textrender.Ascent (R))) < 0.001,
+         "the baseline centres the font's line in the cell");
 
       Assert
         (P.X = Cell_X + M.Bearing_X,
