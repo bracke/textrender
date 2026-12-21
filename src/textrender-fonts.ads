@@ -284,6 +284,29 @@ package Textrender.Fonts is
    --  @return The number of faces.
    function Face_Count (Path : String) return Natural;
 
+   --  A font path may name one face of a collection as File#N, N counted
+   --  from 0 ("NotoSansCJK-Regular.ttc#5"): Load (F, Path) opens that face.
+   --  A path naming a file that exists is the file itself, whatever its name.
+
+   --  The file a font path names.
+   --
+   --  @param Path A font path, perhaps ending in #N.
+   --  @return Path without its #N when it has one and the file is there.
+   function Face_File (Path : String) return String;
+
+   --  The face a font path names.
+   --
+   --  @param Path A font path, perhaps ending in #N.
+   --  @return N when Path ends in #N and Face_File is not Path; else 0.
+   function Face_Index (Path : String) return Natural;
+
+   --  A path naming one face of a collection.
+   --
+   --  @param File The collection file.
+   --  @param Face_Index The face, counted from 0.
+   --  @return File for face 0, else File#Face_Index.
+   function Face_Path (File : String; Face_Index : Natural) return String;
+
    --  Load face Face_Index of a font file, counted from 0: a collection's
    --  faces in its order; a single font has only face 0.
    --

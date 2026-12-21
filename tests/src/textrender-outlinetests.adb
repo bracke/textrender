@@ -387,6 +387,25 @@ package body Textrender.OutlineTests is
          end;
       end loop;
       Assert (not Describe (Collection_Font, 3).Valid, "a collection has no face past its last");
+      --  A path can name a face: File#N.
+      Assert (Textrender.Fonts.Face_Path (Collection_Font, 2) = Collection_Font & "#2"
+              and then Textrender.Fonts.Face_Path (Collection_Font, 0) = Collection_Font,
+              "a face's path is its file and #N, face 0 the file alone");
+      Assert (Textrender.Fonts.Face_File (Collection_Font & "#2") = Collection_Font
+              and then Textrender.Fonts.Face_Index (Collection_Font & "#2") = 2,
+              "File#N names face N of File");
+      Assert (Textrender.Fonts.Face_File (Seac_Font) = Seac_Font and then Textrender.Fonts.Face_Index (Seac_Font) = 0,
+              "a plain path names its file's first face");
+      Assert (Textrender.Fonts.Face_File (Fonts_Dir & "missing.otc#2") = Fonts_Dir & "missing.otc#2",
+              "a #N after a file that is not there is part of the name");
+      declare
+         F : Textrender.Fonts.Font;
+         G : Natural;
+      begin
+         Assert (Textrender.Fonts.Load (F, Collection_Font & "#2") = Textrender.Fonts.Loaded
+                 and then Textrender.Fonts.Glyph_Index_Of (F, 16#5B57#, G) and then G > 0,
+                 "loading File#2 opens the collection's third face");
+      end;
       Assert (not Describe (Seac_Font, 1).Valid, "a single font has only face 0");
       Assert (not Describe (Fonts_Dir & "NOTICE").Valid, "a text file is not a font");
       Assert (not Describe (Fonts_Dir & "missing.otf").Valid, "a missing file is not a font");

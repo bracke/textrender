@@ -2453,11 +2453,53 @@ package body Textrender.Fonts is
          return 0;
    end Face_Count;
 
+   --  Where Path's #N begins, or 0 when it has none or names a file that
+   --  is there.
+   function Face_Mark (Path : String) return Natural is
+   begin
+      if Path'Length = 0 or else Ada.Directories.Exists (Path) then
+         return 0;
+      end if;
+      for Index in reverse Path'Range loop
+         if Path (Index) = '#' then
+            return (if Index < Path'Last and then Index > Path'First
+                      and then Path'Last - Index <= 6
+                      and then (for all C of Path (Index + 1 .. Path'Last) => C in '0' .. '9')
+                      and then Ada.Directories.Exists (Path (Path'First .. Index - 1))
+                    then Index else 0);
+         elsif Path (Index) not in '0' .. '9' then
+            return 0;
+         end if;
+      end loop;
+      return 0;
+   exception
+      when others =>
+         return 0;
+   end Face_Mark;
+
+   function Face_File (Path : String) return String is
+      Mark : constant Natural := Face_Mark (Path);
+   begin
+      return (if Mark = 0 then Path else Path (Path'First .. Mark - 1));
+   end Face_File;
+
+   function Face_Index (Path : String) return Natural is
+      Mark : constant Natural := Face_Mark (Path);
+   begin
+      return (if Mark = 0 then 0 else Natural'Value (Path (Mark + 1 .. Path'Last)));
+   end Face_Index;
+
+   function Face_Path (File : String; Face_Index : Natural) return String is
+      Image : constant String := Natural'Image (Face_Index);
+   begin
+      return (if Face_Index = 0 then File else File & "#" & Image (Image'First + 1 .. Image'Last));
+   end Face_Path;
+
    function Load
      (F    : in out Font;
       Path : String) return Load_Result is
    begin
-      return Load (F, Path, Face_Index => 0);
+      return Load (F, Face_File (Path), Face_Index => Face_Index (Path));
    end Load;
 
    function Load
