@@ -3,7 +3,10 @@ with AUnit.Assertions;
 with Ada.Calendar;
 with Ada.Directories;
 
+with Ada.Strings.Unbounded;
+
 with Textrender.Fonts;
+with Textrender.Font_Faces;
 
 package body Textrender.OutlineTests is
 
@@ -354,10 +357,56 @@ package body Textrender.OutlineTests is
       return AUnit.Format ("Textrender outline tests");
    end Name;
 
+   --  Describe reads a face's names and pitch from its tables alone, for
+   --  every face of a collection, and refuses what is not a font.
+   procedure Test_Face_Descriptions (T : in out AUnit.Test_Cases.Test_Case'Class);
+
+   procedure Test_Face_Descriptions (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      use Ada.Strings.Unbounded;
+      use Textrender.Font_Faces;
+      function Family_Of (Index : Natural) return String is
+        (case Index is
+            when 0 => "Imagelib CFF2 Test",
+            when 1 => "Imagelib Seac Test",
+            when others => "Imagelib CID Test");
+      Seac : constant Face_Description := Describe (Seac_Font);
+   begin
+      Assert (Seac.Valid and then To_String (Seac.Family) = "Imagelib Seac Test"
+              and then To_String (Seac.Style) = "Regular"
+              and then To_String (Seac.Full_Name) = "Imagelib Seac Test Regular",
+              "a font's family, style and full name, got " & To_String (Seac.Full_Name));
+      Assert (not Seac.Fixed_Pitch, "a proportional font is not fixed-pitch");
+      for Index in 0 .. 2 loop
+         declare
+            Face : constant Face_Description := Describe (Collection_Font, Index);
+         begin
+            Assert (Face.Valid and then To_String (Face.Family) = Family_Of (Index),
+                    "collection face" & Index'Image & " is " & Family_Of (Index) & ", got "
+                    & To_String (Face.Family));
+         end;
+      end loop;
+      Assert (not Describe (Collection_Font, 3).Valid, "a collection has no face past its last");
+      Assert (not Describe (Seac_Font, 1).Valid, "a single font has only face 0");
+      Assert (not Describe (Fonts_Dir & "NOTICE").Valid, "a text file is not a font");
+      Assert (not Describe (Fonts_Dir & "missing.otf").Valid, "a missing file is not a font");
+      Assert (not Describe ("").Valid, "no path is not a font");
+      if Glyf_Font /= "" then
+         declare
+            Mono : constant Face_Description := Describe (Glyf_Font);
+         begin
+            Assert (Mono.Valid and then To_String (Mono.Family) = "DejaVu Sans Mono" and then Mono.Fixed_Pitch,
+                    "DejaVu Sans Mono is a fixed-pitch family, got " & To_String (Mono.Family));
+         end;
+      end if;
+   end Test_Face_Descriptions;
+
    overriding
    procedure Register_Tests
      (T : in out Textrender_Outline_Case) is
    begin
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T, Test_Face_Descriptions'Access, "Describe reads a face's names and pitch, and refuses what is not a font");
       AUnit.Test_Cases.Registration.Register_Routine
         (T, Test_CFF_Fonts_Load_And_Rasterize'Access, "CFF and CFF2 fonts load and rasterize");
       AUnit.Test_Cases.Registration.Register_Routine
