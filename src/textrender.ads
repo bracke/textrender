@@ -70,8 +70,12 @@
 --    - Variation selectors
 --    - Multi-codepoint grapheme clusters
 --
+--  Pair kerning is read (Kerning, Textrender.Fonts.Kerning): GPOS pair
+--  adjustments under the 'kern' feature, or a legacy kern table. Applying it
+--  is the caller's layout decision.
+--
 --  Textrender does not support:
---  - Kerning or shaping (GSUB/GPOS)
+--  - Shaping (GSUB), or GPOS positioning beyond pair kerning
 --  - Variable font instances other than the default
 --  - Hinting bytecode and CFF hints
 --  - Subpixel (LCD) rendering
@@ -377,6 +381,28 @@ package Textrender is
    --  of its fallbacks with outlines maps it -- the fonts Get_Glyph would
    --  choose from. Does not rasterize the glyph.
    function Can_Draw (R : Renderer; C : Codepoint) return Boolean;
+
+   --  Which font of R's chain Get_Glyph draws C with: 0 for the primary font,
+   --  N for the Nth fallback added. When no font maps C it is the primary,
+   --  whose missing glyph is drawn. This is the Font_Index Get_Glyph_By_Index
+   --  and Kerning_By_Index take.
+   function Font_Index_For (R : Renderer; C : Codepoint) return Natural;
+
+   --  Pair kerning in pixels at R's pixel size: what to add to Left's advance
+   --  when Right follows it, from the font Get_Glyph draws them with (see
+   --  Textrender.Fonts.Kerning for the tables read). 0 when the two come from
+   --  different fonts of the chain, when either is missing, or when that font
+   --  has no kerning. Negative values bring the glyphs closer.
+   function Kerning (R : Renderer; Left, Right : Codepoint) return Float;
+
+   --  Pair kerning in pixels between two glyph indices of one font of R's
+   --  chain: 0 for the primary, N for the Nth fallback. For callers that
+   --  shaped the text into glyph indices already.
+   function Kerning_By_Index
+     (R           : Renderer;
+      Left_Index  : Natural;
+      Right_Index : Natural;
+      Font_Index  : Natural := 0) return Float;
 
    --  Rasterize and cache every codepoint in the inclusive range First .. Last.
    --

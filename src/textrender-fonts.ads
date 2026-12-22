@@ -432,6 +432,30 @@ package Textrender.Fonts is
      (F           : Font;
       Glyph_Index : Natural) return Natural;
 
+   --  Kerning
+   --  -------
+   --  The horizontal adjustment between two glyphs set side by side. It comes
+   --  from the GPOS 'kern' feature of every script's default language system:
+   --  pair adjustments in PairPos formats 1 and 2, also behind Extension
+   --  lookups, summed over the feature's lookups, the first subtable covering
+   --  the first glyph deciding within each. Only the first glyph's XAdvance is
+   --  read. A font without GPOS kerning falls back to its legacy kern table:
+   --  horizontal format 0 pairs. Device tables, language systems other than
+   --  the default, and contextual or chained positioning are not read.
+
+   --  @param F The font.
+   --  @return Whether F has kerning this crate reads.
+   function Has_Kerning (F : Font) return Boolean;
+
+   --  @param F The font.
+   --  @param Left The first glyph's index.
+   --  @param Right The index of the glyph that follows it.
+   --  @return What to add to Left's advance, in font units; 0 for none.
+   function Kerning
+     (F     : Font;
+      Left  : Natural;
+      Right : Natural) return Integer;
+
    --  Where one of the face's tables starts in the font's bytes, for a caller
    --  reading a table this crate does not (GSUB, GPOS, GDEF, kern, name...)
    --  through Byte_At, U16 and I16 after Has_Bytes. A table whose directory
@@ -769,6 +793,15 @@ private
       Length : Natural := 0;
    end record;
 
+   --  A GPOS pair-adjustment subtable the 'kern' feature selects, and the
+   --  lookup it belongs to: a lookup's subtables are consecutive.
+   Max_Kern_Subtables : constant := 64;
+   type Kern_Subtable is record
+      Lookup : Natural := 0;
+      Offset : Natural := 0;
+   end record;
+   type Kern_Subtable_Array is array (1 .. Max_Kern_Subtables) of Kern_Subtable;
+
    --  A CFF INDEX: its count, offset size, where its offsets start and where
    --  its data starts (one byte before the first item, as offsets count
    --  from 1).
@@ -883,6 +916,12 @@ private
       Ascent_V   : Integer := 0;
       Descent_V  : Integer := 0;
       Line_Gap_V : Integer := 0;
+
+      --  Kerning, found when the font loads: GPOS subtables, or else the
+      --  legacy kern table.
+      Kern_Subtables : Kern_Subtable_Array;
+      Kern_Count     : Natural := 0;
+      Legacy_Kern    : Table_Info;
    end record;
 
    --  Reads that answer 0 beyond the end of the font rather than raise, for

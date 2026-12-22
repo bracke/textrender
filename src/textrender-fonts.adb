@@ -7,6 +7,7 @@ with Ada.Streams.Stream_IO;
 with Ada.Unchecked_Deallocation;
 
 with Textrender.Fonts.CFF;
+with Textrender.Fonts.Pair_Kerning;
 with Textrender.Fonts.Type1;
 
 package body Textrender.Fonts is
@@ -190,6 +191,17 @@ package body Textrender.Fonts is
 
       return (others => <>);
    end Find_Table_In_File;
+
+   function Has_Kerning (F : Font) return Boolean is
+     (F.Is_Loaded and then (F.Kern_Count > 0 or else F.Legacy_Kern.Found));
+
+   function Kerning
+     (F     : Font;
+      Left  : Natural;
+      Right : Natural) return Integer is
+   begin
+      return (if Has_Kerning (F) then Pair_Kerning.Adjustment (F, Left, Right) else 0);
+   end Kerning;
 
    function Table_Offset
      (F   : Font;
@@ -2976,6 +2988,7 @@ package body Textrender.Fonts is
       end if;
 
       F.Is_Loaded := True;
+      Pair_Kerning.Index (F);
 
       return Loaded;
    exception

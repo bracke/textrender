@@ -1,0 +1,364 @@
+with Ada.Directories;
+with Ada.Streams;
+with Ada.Strings.Unbounded;
+with AUnit.Assertions;
+with Textrender.Fonts;
+
+--  Pair kerning from fonts built in memory, glyphs 1 .. 6 mapped from
+--  'A' .. 'F', and from a real font through the renderer.
+--
+--  The GPOS font has, under 'kern':
+--
+--  * lookup 0, PairPos: subtable 1 (format 1) covers A with pairs A-B -80
+--    (a value format with XPlacement before XAdvance) and A-D -20; subtable 2
+--    (format 2) covers A and C, classes A = 1, C = 2 and C, D = 1 on the
+--    right, with A-C -50 and C-D -15;
+--  * lookup 1, an Extension lookup to a format 1 PairPos covering C with
+--    C-A +30 and C-D -5.
+--
+--  Lookup 2 kerns A-B by +1000 under 'liga' and must not be read. Scripts DFLT
+--  and latn both name lookup 0, through different 'kern' features, and it
+--  must be applied once.
+package body Textrender.KerningTests is
+
+   use AUnit.Assertions;
+   use Ada.Strings.Unbounded;
+   use Textrender.Fonts;
+
+   function "+" (S : String) return Unbounded_String renames To_Unbounded_String;
+
+   function U8 (Value : Natural) return String is [1 => Character'Val (Value mod 256)];
+   function U16 (Value : Natural) return String is (U8 (Value / 256) & U8 (Value));
+   function I16 (Value : Integer) return String is (U16 (if Value < 0 then Value + 65_536 else Value));
+   function U32 (Value : Natural) return String is (U16 (Value / 65_536) & U16 (Value mod 65_536));
+   function Pad4 (Data : String) return String is
+     (Data & [1 .. (4 - Data'Length mod 4) mod 4 => Character'Val (0)]);
+
+   function "*" (Count : Natural; Item : String) return String is
+     (if Count = 0 then "" else Item & (Count - 1) * Item);
+
+   type String_List is array (Positive range <>) of Unbounded_String;
+   type Natural_List is array (Positive range <>) of Natural;
+
+   --  The sfnt: table directory (tags sorted) then the tables.
+   function Sfnt (Tables : String_List) return String is
+      Count  : constant Natural := Tables'Length / 2;
+      Result : Unbounded_String;
+      Data   : Unbounded_String;
+      Offset : Natural := 12 + 16 * Count;
+      Order  : Natural_List (1 .. Count);
+   begin
+      for I in Order'Range loop
+         Order (I) := I;
+      end loop;
+      for I in Order'Range loop
+         for J in I + 1 .. Order'Last loop
+            if Tables (2 * Order (J) - 1) < Tables (2 * Order (I) - 1) then
+               declare
+                  T : constant Natural := Order (I);
+               begin
+                  Order (I) := Order (J);
+                  Order (J) := T;
+               end;
+            end if;
+         end loop;
+      end loop;
+      Append (Result, U32 (16#0001_0000#) & U16 (Count) & U16 (0) & U16 (0) & U16 (0));
+      for K of Order loop
+         Append (Result, To_String (Tables (2 * K - 1)) & U32 (0) & U32 (Offset)
+                 & U32 (Length (Tables (2 * K))));
+         Append (Data, Pad4 (To_String (Tables (2 * K))));
+         Offset := Offset + Pad4 (To_String (Tables (2 * K)))'Length;
+      end loop;
+      return To_String (Result & Data);
+   end Sfnt;
+
+   Glyph_Count : constant := 7;
+
+   Head_Table : constant String :=
+     U32 (16#0001_0000#) & U32 (16#0001_0000#) & U32 (0) & U32 (16#5F0F_3CF5#) & U16 (0) & U16 (1000)
+     & U32 (0) & U32 (0) & U32 (0) & U32 (0)
+     & I16 (0) & I16 (0) & I16 (1000) & I16 (1000) & U16 (0) & U16 (8) & I16 (2) & I16 (0) & I16 (0);
+
+   Hhea : constant String :=
+     U32 (16#0001_0000#) & I16 (800) & I16 (-200) & I16 (0) & U16 (1000) & I16 (0) & I16 (0) & I16 (1000)
+     & I16 (1) & I16 (0) & I16 (0) & I16 (0) & I16 (0) & I16 (0) & I16 (0) & I16 (0) & U16 (Glyph_Count);
+
+   Hmtx : constant String := Glyph_Count * (U16 (500) & I16 (0));
+
+   --  (3,1) format 4: 'A' .. 'F' to glyphs 1 .. 6.
+   Cmap : constant String :=
+     U16 (0) & U16 (1) & U16 (3) & U16 (1) & U32 (12)
+     & U16 (4) & U16 (32) & U16 (0)
+     & U16 (4) & U16 (4) & U16 (1) & U16 (0)
+     & U16 (16#46#) & U16 (16#FFFF#) & U16 (0) & U16 (16#41#) & U16 (16#FFFF#)
+     & U16 (65_536 - 16#40#) & U16 (1) & U16 (0) & U16 (0);
+
+   A : constant := 1;
+   B : constant := 2;
+   C : constant := 3;
+   D : constant := 4;
+
+   --  Coverage format 1 of sorted glyphs.
+   function Coverage (Glyphs : Natural_List) return String is
+      Result : Unbounded_String := +(U16 (1) & U16 (Glyphs'Length));
+   begin
+      for G of Glyphs loop
+         Append (Result, U16 (G));
+      end loop;
+      return To_String (Result);
+   end Coverage;
+
+   --  PairPos format 1 with one pair set, for First, of (second, XAdvance) pairs.
+   --  With_Placement gives value format 1 XPlacement 7 before the XAdvance.
+   function Pair_Format_1 (First : Natural; Seconds : Natural_List; Advances : String;
+                           With_Placement : Boolean := False) return String
+   is
+      Format  : constant Natural := (if With_Placement then 5 else 4);
+      Pairs   : Unbounded_String := +U16 (Seconds'Length);
+      Cover   : constant String := Coverage ([First]);
+      Header  : constant Natural := 12;
+   begin
+      for I in Seconds'Range loop
+         Append (Pairs, U16 (Seconds (I)) & (if With_Placement then I16 (7) else "")
+                 & Advances (Advances'First + 2 * (I - Seconds'First) .. Advances'First + 2 * (I - Seconds'First) + 1));
+      end loop;
+      return U16 (1) & U16 (Header + Length (Pairs)) & U16 (Format) & U16 (0) & U16 (1) & U16 (Header)
+        & To_String (Pairs) & Cover;
+   end Pair_Format_1;
+
+   --  PairPos format 2: covers A and C; left classes A = 1, C = 2 (format 1);
+   --  right class 1 for C and D (format 2); A-C -50, C-D -15.
+   function Pair_Format_2 return String is
+      Cover   : constant String := Coverage ([A, C]);
+      Class_1 : constant String := U16 (1) & U16 (A) & U16 (3) & U16 (1) & U16 (0) & U16 (2);
+      Class_2 : constant String := U16 (2) & U16 (1) & U16 (C) & U16 (D) & U16 (1);
+      Matrix  : constant String := I16 (0) & I16 (0) & I16 (0) & I16 (-50) & I16 (0) & I16 (-15);
+      Header  : constant Natural := 16 + Matrix'Length;
+   begin
+      return U16 (2) & U16 (Header) & U16 (4) & U16 (0) & U16 (Header + Cover'Length)
+        & U16 (Header + Cover'Length + Class_1'Length) & U16 (3) & U16 (2) & Matrix & Cover & Class_1 & Class_2;
+   end Pair_Format_2;
+
+   --  A lookup of the given type over its subtables.
+   function Lookup (Kind : Natural; Subtables : String_List) return String is
+      Header : constant Natural := 6 + 2 * Subtables'Length;
+      Heads  : Unbounded_String := +(U16 (Kind) & U16 (0) & U16 (Subtables'Length));
+      Bodies : Unbounded_String;
+   begin
+      for S of Subtables loop
+         Append (Heads, U16 (Header + Length (Bodies)));
+         Append (Bodies, S);
+      end loop;
+      return To_String (Heads & Bodies);
+   end Lookup;
+
+   --  A list of offset-addressed items: count, offsets, then the items.
+   function Offset_List (Items : String_List) return String is
+      Header : constant Natural := 2 + 2 * Items'Length;
+      Heads  : Unbounded_String := +U16 (Items'Length);
+      Bodies : Unbounded_String;
+   begin
+      for I of Items loop
+         Append (Heads, U16 (Header + Length (Bodies)));
+         Append (Bodies, I);
+      end loop;
+      return To_String (Heads & Bodies);
+   end Offset_List;
+
+   --  A list of tagged records: count, (tag, offset), then the items.
+   function Tagged_List (Tags : String; Items : String_List) return String is
+      Header : constant Natural := 2 + 6 * Items'Length;
+      Heads  : Unbounded_String := +U16 (Items'Length);
+      Bodies : Unbounded_String;
+   begin
+      for I in Items'Range loop
+         Append (Heads, Tags (Tags'First + 4 * (I - Items'First) .. Tags'First + 4 * (I - Items'First) + 3)
+                 & U16 (Header + Length (Bodies)));
+         Append (Bodies, Items (I));
+      end loop;
+      return To_String (Heads & Bodies);
+   end Tagged_List;
+
+   function Index_List (Values : Natural_List) return String is
+      Result : Unbounded_String := +U16 (Values'Length);
+   begin
+      for V of Values loop
+         Append (Result, U16 (V));
+      end loop;
+      return To_String (Result);
+   end Index_List;
+
+   --  A script whose default language system names these features.
+   function Script (Features : Natural_List) return String is
+     (U16 (4) & U16 (0) & U16 (0) & U16 (16#FFFF#) & Index_List (Features));
+
+   function GPOS return String is
+      Extension_Target : constant String := Pair_Format_1 (C, [A, D], I16 (30) & I16 (-5));
+      Extension        : constant String := U16 (1) & U16 (2) & U32 (8) & Extension_Target;
+      Lookups : constant String := Offset_List
+        ([+Lookup (2, [+Pair_Format_1 (A, [B, D], I16 (-80) & I16 (-20), With_Placement => True),
+                       +Pair_Format_2]),
+          +Lookup (9, [+Extension]),
+          +Lookup (2, [+Pair_Format_1 (A, [B], I16 (1000))])]);
+      Features : constant String := Tagged_List
+        ("kernligakern", [+(U16 (0) & Index_List ([0, 1])), +(U16 (0) & Index_List ([2])),
+                          +(U16 (0) & Index_List ([0]))]);
+      Scripts  : constant String := Tagged_List ("DFLTlatn", [+Script ([0, 1]), +Script ([2, 1])]);
+   begin
+      return U16 (1) & U16 (0) & U16 (10) & U16 (10 + Scripts'Length) & U16 (10 + Scripts'Length + Features'Length)
+        & Scripts & Features & Lookups;
+   end GPOS;
+
+   --  Legacy kern: a horizontal format 0 subtable with A-B -40 and B-C +25,
+   --  then a minimum-values one that must be skipped.
+   function Kern return String is
+      function Subtable (Coverage : Natural; Pairs : String; Count : Natural) return String is
+        (U16 (0) & U16 (14 + Pairs'Length) & U16 (Coverage) & U16 (Count) & U16 (0) & U16 (0) & U16 (0) & Pairs);
+   begin
+      return U16 (0) & U16 (2)
+        & Subtable (1, U16 (A) & U16 (B) & I16 (-40) & U16 (B) & U16 (C) & I16 (25), 2)
+        & Subtable (3, U16 (A) & U16 (B) & I16 (-999), 1);
+   end Kern;
+
+   function Base_Tables return String_List is
+     [+"head", +Head_Table, +"hhea", +Hhea, +"maxp", +(U32 (16#0000_5000#) & U16 (Glyph_Count)),
+      +"hmtx", +Hmtx, +"cmap", +Cmap,
+      --  Empty outlines for every glyph: short loca offsets all 0, and a glyf
+      --  table to point into.
+      +"loca", +((Glyph_Count + 1) * U16 (0)), +"glyf", +U32 (0)];
+
+   function Loaded (Data : String; F : in out Font) return Boolean is
+      Bytes : Ada.Streams.Stream_Element_Array (1 .. Ada.Streams.Stream_Element_Offset (Data'Length));
+   begin
+      for I in Data'Range loop
+         Bytes (Ada.Streams.Stream_Element_Offset (I - Data'First + 1)) :=
+           Ada.Streams.Stream_Element (Character'Pos (Data (I)));
+      end loop;
+      return Load_From_Memory (F, Bytes) = Loaded;
+   end Loaded;
+
+   procedure Expect (F : Font; Left, Right : Natural; Value : Integer; Message : String) is
+   begin
+      Assert (Kerning (F, Left, Right) = Value,
+              Message & ": got" & Integer'Image (Kerning (F, Left, Right)) & ", expected" & Value'Image);
+   end Expect;
+
+   procedure Test_GPOS (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      F : Font;
+   begin
+      Assert (Loaded (Sfnt (Base_Tables & [+"GPOS", +GPOS]), F), "GPOS font loads");
+      Assert (Has_Kerning (F), "GPOS kerning found");
+      Expect (F, A, B, -80, "format 1 pair after XPlacement, once, not the liga lookup");
+      Expect (F, A, D, -20, "format 1 second pair");
+      Expect (F, A, C, -50, "format 2 when format 1 has no pair for a covered glyph");
+      Expect (F, C, D, -20, "format 2 plus the Extension lookup");
+      Expect (F, C, A, 30, "Extension lookup");
+      Expect (F, C, B, 0, "format 2 class 0");
+      Expect (F, B, A, 0, "uncovered first glyph");
+      Expect (F, A, 0, 0, "glyph 0");
+      Expect (F, 60_000, 60_001, 0, "glyphs past the font");
+      Reset (F);
+   end Test_GPOS;
+
+   procedure Test_Legacy (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      F : Font;
+   begin
+      Assert (Loaded (Sfnt (Base_Tables & [+"kern", +Kern]), F), "kern font loads");
+      Assert (Has_Kerning (F), "legacy kerning found");
+      Expect (F, A, B, -40, "legacy pair, minimum-values subtable skipped");
+      Expect (F, B, C, 25, "legacy positive pair");
+      Expect (F, A, C, 0, "legacy absent pair");
+      Reset (F);
+      Assert (Loaded (Sfnt (Base_Tables & [+"kern", +Kern, +"GPOS", +GPOS]), F), "font with both loads");
+      Expect (F, A, B, -80, "GPOS kerning is preferred to the kern table");
+      Expect (F, B, C, 0, "the kern table is not also read");
+      Reset (F);
+      Assert (Loaded (Sfnt (Base_Tables), F), "font without kerning loads");
+      Assert (not Has_Kerning (F), "no kerning");
+      Expect (F, A, B, 0, "no kerning gives 0");
+      Reset (F);
+      Expect (F, A, B, 0, "an unloaded font gives 0");
+   end Test_Legacy;
+
+   procedure Test_Malformed (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Table : constant String := GPOS;
+      F     : Font;
+      Sink  : Integer := 0;
+   begin
+      --  Every truncation of the table, and the table filled with 16#FF#.
+      for Cut in 0 .. Table'Length loop
+         if Loaded (Sfnt (Base_Tables & [+"GPOS", +Table (Table'First .. Table'First + Cut - 1)]), F) then
+            for L in 0 .. Glyph_Count loop
+               for R in 0 .. Glyph_Count loop
+                  Sink := Sink + Kerning (F, L, R) mod 7;
+               end loop;
+            end loop;
+         end if;
+         Reset (F);
+      end loop;
+      Assert (Loaded (Sfnt (Base_Tables & [+"GPOS", +(U16 (1) & Table'Length * U8 (255))]), F), "garbage loads");
+      for L in 0 .. Glyph_Count loop
+         Sink := Sink + Kerning (F, L, L + 1) mod 7;
+      end loop;
+      Reset (F);
+      Assert (Loaded (Sfnt (Base_Tables & [+"kern", +(U16 (0) & U16 (65_535) & 64 * U8 (255))]), F),
+              "garbage kern loads");
+      Sink := Sink + Kerning (F, A, B) mod 7;
+      Reset (F);
+      Assert (Sink >= 0, "malformed tables read without exceptions");
+   end Test_Malformed;
+
+   Real_Font_Candidates : constant array (Positive range <>) of access constant String :=
+     [new String'("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+      new String'("/usr/share/fonts/TTF/DejaVuSans.ttf"),
+      new String'("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf")];
+
+   procedure Test_Renderer (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      R    : Textrender.Renderer;
+      Path : Unbounded_String;
+   begin
+      for Candidate of Real_Font_Candidates loop
+         if Ada.Directories.Exists (Candidate.all) then
+            Path := +Candidate.all;
+            exit;
+         end if;
+      end loop;
+      Assert (Length (Path) > 0, "DejaVu Sans is installed");
+      Assert (Textrender.Load_Font (R, To_String (Path), 32, 16, 32, 512, 512) = Textrender.Success,
+              "DejaVu Sans loads");
+      Assert (Textrender.Font_Index_For (R, Character'Pos ('A')) = 0, "A comes from the primary font");
+      Assert (Textrender.Kerning (R, Character'Pos ('A'), Character'Pos ('V')) < -0.5,
+              "A V kerns closer");
+      Assert (Textrender.Kerning (R, Character'Pos ('T'), Character'Pos ('o')) < -0.5,
+              "T o kerns closer");
+      Assert (Textrender.Kerning (R, Character'Pos ('l'), Character'Pos ('l')) = 0.0,
+              "l l does not kern");
+      Assert (Textrender.Kerning (R, Character'Pos ('A'), 16#10FFFD#) = 0.0,
+              "a codepoint no font maps does not kern");
+      Assert (Textrender.Kerning_By_Index (R, 1, 2, Font_Index => 5) = 0.0, "an absent fallback gives 0");
+   end Test_Renderer;
+
+   overriding function Name (T : Textrender_Kerning_Case) return AUnit.Message_String is
+      pragma Unreferenced (T);
+   begin
+      return AUnit.Format ("Textrender kerning");
+   end Name;
+
+   overriding procedure Register_Tests (T : in out Textrender_Kerning_Case) is
+   begin
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T, Test_GPOS'Access, "GPOS pair kerning: formats 1 and 2, Extension, feature and script selection");
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T, Test_Legacy'Access, "legacy kern table, and GPOS preferred to it");
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T, Test_Malformed'Access, "truncated and garbage kerning tables");
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T, Test_Renderer'Access, "renderer kerning in pixels for a real font");
+   end Register_Tests;
+
+end Textrender.KerningTests;

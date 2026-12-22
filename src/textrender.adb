@@ -370,6 +370,62 @@ package body Textrender is
       return False;
    end Can_Draw;
 
+   function Font_Index_For (R : Renderer; C : Codepoint) return Natural is
+   begin
+      if not Textrender.Fonts.Has_Glyph (R.State.Font, C) then
+         for I in 1 .. Natural (R.State.Fallbacks.Length) loop
+            declare
+               F : Textrender.Fonts.Font renames R.State.Fallbacks.Constant_Reference (I);
+            begin
+               if Textrender.Fonts.Has_Glyph (F, C) and then not Textrender.Fonts.Is_Bitmap_Only (F) then
+                  return I;
+               end if;
+            end;
+         end loop;
+      end if;
+      return 0;
+   end Font_Index_For;
+
+   function Kerning_By_Index
+     (R           : Renderer;
+      Left_Index  : Natural;
+      Right_Index : Natural;
+      Font_Index  : Natural := 0) return Float
+   is
+      function Scaled (F : Textrender.Fonts.Font) return Float is
+        (if not Textrender.Fonts.Has_Kerning (F) then 0.0
+         else Float (Textrender.Fonts.Kerning (F, Left_Index, Right_Index)) * Float (R.State.Pixel_Size)
+           / Float (Textrender.Fonts.Units_Per_Em (F)));
+   begin
+      if Font_Index = 0 then
+         return Scaled (R.State.Font);
+      elsif Font_Index <= Natural (R.State.Fallbacks.Length) then
+         return Scaled (R.State.Fallbacks.Constant_Reference (Font_Index));
+      end if;
+      return 0.0;
+   end Kerning_By_Index;
+
+   function Kerning (R : Renderer; Left, Right : Codepoint) return Float is
+      Source : constant Natural := Font_Index_For (R, Left);
+      Left_Index, Right_Index : Natural;
+   begin
+      if Source /= Font_Index_For (R, Right) then
+         return 0.0;
+      end if;
+      declare
+         --  A shallow copy: a font only refers to its bytes.
+         F : constant Textrender.Fonts.Font :=
+           (if Source = 0 then R.State.Font else R.State.Fallbacks.Element (Source));
+      begin
+         if not Textrender.Fonts.Glyph_Index_Of (F, Left, Left_Index)
+           or else not Textrender.Fonts.Glyph_Index_Of (F, Right, Right_Index)
+         then
+            return 0.0;
+         end if;
+      end;
+      return Kerning_By_Index (R, Left_Index, Right_Index, Source);
+   end Kerning;
+
    --  Room for a W by H rectangle in R's atlas, growing it when allowed and
    --  full. Growing changes the height, so every cached glyph's V is taken
    --  again from its pixel rectangle.
