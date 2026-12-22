@@ -2038,7 +2038,7 @@ package body Textrender.Fonts is
 
    function Is_Bitmap_Only (F : Font) return Boolean is
    begin
-      return Has_Colour_Bitmaps (F)
+      return (Has_Colour_Bitmaps (F) or else Has_Coverage_Bitmaps (F))
         and then not (F.Loca_Table.Found and then F.Glyf_Table.Found)
         and then F.Outline_Kind not in CFF_Outlines | CFF2_Outlines | Type1_Outlines;
    end Is_Bitmap_Only;
@@ -2304,6 +2304,7 @@ package body Textrender.Fonts is
                return Result;
             end if;
 
+            Result.Source := Sbix_Source;
             Result.Bearing_X := I16 (F, Record_Off);
             Result.Bearing_Y := I16 (F, Record_Off + 2);
             Result.Data_Offset := Record_Off + 8;
@@ -2372,6 +2373,337 @@ package body Textrender.Fonts is
          return (Format => No_Colour_Image, others => <>);
    end Colour_Bitmap_For;
 
+   ---------------------------------------------------------------------------
+   --  Coverage bitmaps: EBLC indexes strikes, EBDT holds the glyph images.
+
+   function Has_Coverage_Bitmaps (F : Font) return Boolean is
+     (F.Eblc_Table.Found and then F.Ebdt_Table.Found);
+
+   --  Where a glyph's data sits in a strike.
+   type Strike_Glyph is record
+      Image_Format  : Natural := 0;
+      Data          : Natural := 0;   --  the glyph's data, from the start of the font
+      Length        : Natural := 0;
+      Index_Metrics : Natural := 0;   --  big metrics in EBLC (index formats 2 and 5), else 0
+   end record;
+
+   --  The most components a composite bitmap may have.
+   Max_Strike_Components : constant := 255;
+
+   --  Finds Glyph_Index in a strike's index subtables.
+   function Locate_In_Strike (F : Font; Strike, Glyph_Index : Natural; G : out Strike_Glyph) return Boolean is
+      Eblc : constant Natural := F.Eblc_Table.Offset;
+      Base : constant Natural := Eblc + 8 + Strike * 48;
+   begin
+      G := (others => <>);
+      if not Has_Bytes (F, Base, 48) then
+         return False;
+      end if;
+      declare
+         Array_At   : constant Natural := Eblc + U32 (F, Base);
+         Num_Tables : constant Natural := Natural'Min (U32 (F, Base + 8), 65_536);
+      begin
+         for Entry_Index in 0 .. Num_Tables - 1 loop
+            declare
+               Rec : constant Natural := Array_At + Entry_Index * 8;
+            begin
+               exit when not Has_Bytes (F, Rec, 8);
+               if Glyph_Index in U16 (F, Rec) .. U16 (F, Rec + 2) then
+                  declare
+                     Header    : constant Natural := Array_At + U32 (F, Rec + 4);
+                     Slot      : constant Natural := Glyph_Index - U16 (F, Rec);
+                     Start_Off : Natural := 0;
+                     End_Off   : Natural := 0;
+                  begin
+                     if not Has_Bytes (F, Header, 8) then
+                        return False;
+                     end if;
+                     G.Image_Format := U16 (F, Header + 2);
+                     case U16 (F, Header) is
+                        when 1 =>
+                           if not Has_Bytes (F, Header + 8 + Slot * 4, 8) then
+                              return False;
+                           end if;
+                           Start_Off := U32 (F, Header + 8 + Slot * 4);
+                           End_Off := U32 (F, Header + 12 + Slot * 4);
+                        when 3 =>
+                           if not Has_Bytes (F, Header + 8 + Slot * 2, 4) then
+                              return False;
+                           end if;
+                           Start_Off := U16 (F, Header + 8 + Slot * 2);
+                           End_Off := U16 (F, Header + 10 + Slot * 2);
+                        when 2 =>
+                           --  imageSize, then big metrics shared by every glyph.
+                           if not Has_Bytes (F, Header + 8, 12) then
+                              return False;
+                           end if;
+                           Start_Off := U32 (F, Header + 8) * Slot;
+                           End_Off := Start_Off + U32 (F, Header + 8);
+                           G.Index_Metrics := Header + 12;
+                        when 4 =>
+                           --  numGlyphs, then (glyphID, offset) pairs, one more than numGlyphs.
+                           if not Has_Bytes (F, Header + 8, 4) then
+                              return False;
+                           end if;
+                           for K in 0 .. Natural'Min (U32 (F, Header + 8), 65_536) - 1 loop
+                              exit when not Has_Bytes (F, Header + 12 + K * 4, 8);
+                              if U16 (F, Header + 12 + K * 4) = Glyph_Index then
+                                 Start_Off := U16 (F, Header + 14 + K * 4);
+                                 End_Off := U16 (F, Header + 18 + K * 4);
+                                 exit;
+                              end if;
+                           end loop;
+                        when 5 =>
+                           --  imageSize, big metrics, numGlyphs, then the glyph IDs.
+                           if not Has_Bytes (F, Header + 8, 16) then
+                              return False;
+                           end if;
+                           for K in 0 .. Natural'Min (U32 (F, Header + 20), 65_536) - 1 loop
+                              exit when not Has_Bytes (F, Header + 24 + K * 2, 2);
+                              if U16 (F, Header + 24 + K * 2) = Glyph_Index then
+                                 Start_Off := U32 (F, Header + 8) * K;
+                                 End_Off := Start_Off + U32 (F, Header + 8);
+                                 G.Index_Metrics := Header + 12;
+                                 exit;
+                              end if;
+                           end loop;
+                        when others =>
+                           return False;
+                     end case;
+                     if End_Off <= Start_Off then
+                        return False;   --  in range, but no image
+                     end if;
+                     G.Data := F.Ebdt_Table.Offset + U32 (F, Header + 4) + Start_Off;
+                     G.Length := End_Off - Start_Off;
+                     --  Within EBDT itself, not just the file: padding or the
+                     --  next table must not pass for a glyph's bytes.
+                     return G.Data + G.Length <= F.Ebdt_Table.Offset + F.Ebdt_Table.Length
+                       and then Has_Bytes (F, G.Data, G.Length);
+                  end;
+               end if;
+            end;
+         end loop;
+      end;
+      return False;
+   end Locate_In_Strike;
+
+   --  Of the strikes holding Glyph_Index, the one best matching Pixel_Size:
+   --  the smallest at least that big, or the largest when all are smaller.
+   procedure Choose_Strike
+     (F : Font; Glyph_Index : Natural; Pixel_Size : Positive; Strike : out Natural; Found : out Boolean)
+   is
+      Eblc      : constant Natural := F.Eblc_Table.Offset;
+      Best_Ppem : Natural := 0;
+      G         : Strike_Glyph;
+   begin
+      Strike := 0;
+      Found := False;
+      if not Has_Bytes (F, Eblc, 8) then
+         return;
+      end if;
+      for S in 0 .. Natural'Min (U32 (F, Eblc + 4), 65_536) - 1 loop
+         exit when not Has_Bytes (F, Eblc + 8 + S * 48, 48);
+         declare
+            Ppem  : constant Natural := Byte_At (F, Eblc + 8 + S * 48 + 45);
+            Depth : constant Natural := Byte_At (F, Eblc + 8 + S * 48 + 46);
+         begin
+            if Ppem > 0 and then Depth in 1 | 2 | 4 | 8
+              and then (not Found
+                        or else (Best_Ppem < Pixel_Size and then Ppem > Best_Ppem)
+                        or else (Ppem >= Pixel_Size and then Ppem < Best_Ppem))
+              and then Locate_In_Strike (F, S, Glyph_Index, G)
+            then
+               Strike := S;
+               Best_Ppem := Ppem;
+               Found := True;
+            end if;
+         end;
+      end loop;
+   end Choose_Strike;
+
+   --  A located glyph's metrics, and where its bits (or components) start.
+   function Strike_Metrics (F : Font; G : Strike_Glyph; M : in out Coverage_Bitmap; Bits : out Natural)
+     return Boolean
+   is
+      procedure Small (At_Offset : Natural) is
+      begin
+         M.Height := Byte_At (F, At_Offset);
+         M.Width := Byte_At (F, At_Offset + 1);
+         M.Bearing_X := I8 (F, At_Offset + 2);
+         M.Bearing_Y := I8 (F, At_Offset + 3);
+         M.Advance := Byte_At (F, At_Offset + 4);
+      end Small;
+   begin
+      Bits := 0;
+      case G.Image_Format is
+         when 1 | 2 =>
+            if G.Length < 5 then
+               return False;
+            end if;
+            Small (G.Data);
+            Bits := G.Data + 5;
+         when 8 =>
+            if G.Length < 8 then
+               return False;
+            end if;
+            Small (G.Data);
+            Bits := G.Data + 6;   --  a pad byte, then the component count
+         when 6 | 7 | 9 =>
+            if G.Length < 8 then
+               return False;
+            end if;
+            Small (G.Data);   --  big metrics begin as small ones do
+            Bits := G.Data + 8;
+         when 5 =>
+            if G.Index_Metrics = 0 or else not Has_Bytes (F, G.Index_Metrics, 8) then
+               return False;
+            end if;
+            Small (G.Index_Metrics);
+            Bits := G.Data;
+         when others =>
+            return False;
+      end case;
+      return True;
+   end Strike_Metrics;
+
+   --  Draws a non-composite glyph's bits into Into (Into_Width wide) with its
+   --  top-left at (X0, Y0), keeping the larger coverage where they overlap.
+   function Blit_Strike_Bits
+     (F : Font; G : Strike_Glyph; M : Coverage_Bitmap; Bits : Natural;
+      Into : in out Coverage_Buffer; Into_Width, Into_Height : Natural; X0, Y0 : Integer) return Boolean
+   is
+      Depth   : constant Natural := M.Bit_Depth;
+      Aligned : constant Boolean := G.Image_Format in 1 | 6;
+      Stride  : constant Natural := (M.Width * Depth + 7) / 8;
+      Needed  : constant Natural :=
+        (if Aligned then M.Height * Stride else (M.Width * M.Height * Depth + 7) / 8);
+      Top     : constant Natural := 2 ** Depth - 1;
+   begin
+      if G.Image_Format not in 1 | 2 | 5 | 6 | 7 or else Bits + Needed > G.Data + G.Length
+        or else not Has_Bytes (F, Bits, Needed)
+      then
+         return False;
+      end if;
+      for Row in 0 .. M.Height - 1 loop
+         for Column in 0 .. M.Width - 1 loop
+            declare
+               Bit   : constant Natural :=
+                 (if Aligned then Row * Stride * 8 + Column * Depth else (Row * M.Width + Column) * Depth);
+               Value : constant Natural :=
+                 (Byte_At (F, Bits + Bit / 8) / 2 ** (8 - Depth - Bit mod 8)) mod 2 ** Depth;
+               X     : constant Integer := X0 + Column;
+               Y     : constant Integer := Y0 + Row;
+            begin
+               if X in 0 .. Into_Width - 1 and then Y in 0 .. Into_Height - 1 then
+                  declare
+                     Cell  : Textrender.Alpha renames Into (Into'First + Y * Into_Width + X);
+                     Level : constant Textrender.Alpha := Textrender.Alpha (Value * 255 / Top);
+                  begin
+                     if Level > Cell then
+                        Cell := Level;
+                     end if;
+                  end;
+               end if;
+            end;
+         end loop;
+      end loop;
+      return True;
+   end Blit_Strike_Bits;
+
+   function Coverage_Bitmap_For
+     (F           : Font;
+      Glyph_Index : Natural;
+      Pixel_Size  : Positive)
+      return Coverage_Bitmap
+   is
+      Result : Coverage_Bitmap;
+      Strike : Natural;
+      Found  : Boolean;
+      G      : Strike_Glyph;
+      Bits   : Natural;
+   begin
+      if not Has_Coverage_Bitmaps (F) then
+         return Result;
+      end if;
+      Choose_Strike (F, Glyph_Index, Pixel_Size, Strike, Found);
+      if not Found or else not Locate_In_Strike (F, Strike, Glyph_Index, G) then
+         return Result;
+      end if;
+      declare
+         Base : constant Natural := F.Eblc_Table.Offset + 8 + Strike * 48;
+      begin
+         Result.Ppem_X := Positive'Max (1, Byte_At (F, Base + 44));
+         Result.Ppem := Positive'Max (1, Byte_At (F, Base + 45));
+         Result.Bit_Depth := Byte_At (F, Base + 46);
+      end;
+      Result.Strike := Strike;
+      if Strike_Metrics (F, G, Result, Bits) and then Result.Width > 0 and then Result.Height > 0 then
+         Result.Found := True;
+      else
+         Result := (others => <>);
+      end if;
+      return Result;
+   exception
+      when Constraint_Error =>
+         return (others => <>);   --  offsets past what a font can address
+   end Coverage_Bitmap_For;
+
+   function Read_Coverage
+     (F           : Font;
+      Glyph_Index : Natural;
+      Bitmap      : Coverage_Bitmap;
+      Pixels      : out Coverage_Buffer)
+      return Boolean
+   is
+      G    : Strike_Glyph;
+      M    : Coverage_Bitmap := Bitmap;
+      Bits : Natural;
+   begin
+      Pixels := [others => 0];
+      if not Has_Coverage_Bitmaps (F) or else not Locate_In_Strike (F, Bitmap.Strike, Glyph_Index, G)
+        or else not Strike_Metrics (F, G, M, Bits)
+        or else M.Width /= Bitmap.Width or else M.Height /= Bitmap.Height
+      then
+         return False;
+      end if;
+      if G.Image_Format not in 8 | 9 then
+         return Blit_Strike_Bits (F, G, M, Bits, Pixels, M.Width, M.Height, 0, 0);
+      end if;
+      --  A composite: numComponents, then (glyphID, xOffset, yOffset) each,
+      --  placing a component's top-left within the composite.
+      if not Has_Bytes (F, Bits, 2) then
+         return False;
+      end if;
+      declare
+         Count : constant Natural := U16 (F, Bits);
+      begin
+         if Count > Max_Strike_Components or else Bits + 2 + Count * 4 > G.Data + G.Length then
+            return False;
+         end if;
+         for K in 0 .. Count - 1 loop
+            declare
+               Part      : constant Natural := Bits + 2 + K * 4;
+               Inner     : Strike_Glyph;
+               Inner_M   : Coverage_Bitmap := Bitmap;
+               Inner_At  : Natural;
+            begin
+               if not Locate_In_Strike (F, Bitmap.Strike, U16 (F, Part), Inner)
+                 or else Inner.Image_Format in 8 | 9   --  a composite inside a composite
+                 or else not Strike_Metrics (F, Inner, Inner_M, Inner_At)
+                 or else not Blit_Strike_Bits (F, Inner, Inner_M, Inner_At, Pixels, M.Width, M.Height,
+                                               I8 (F, Part + 2), I8 (F, Part + 3))
+               then
+                  return False;
+               end if;
+            end;
+         end loop;
+      end;
+      return True;
+   exception
+      when Constraint_Error =>
+         return False;   --  offsets past what a font can address
+   end Read_Coverage;
+
    function Parse_Tables (F : in out Font) return Boolean is
       --  Find_Table writes its out parameter before it reads F, so passing a
       --  component of F directly made the actual overlap the writable formal
@@ -2415,6 +2747,19 @@ package body Textrender.Fonts is
 
       if Find_Table (F, 's', 'b', 'i', 'x', Info) then
          F.Sbix_Table := Info;
+      end if;
+
+      --  Coverage bitmap strikes, optional: EBLC and EBDT, or Apple's bloc and bdat.
+      if Find_Table (F, 'E', 'B', 'L', 'C', Info) then
+         F.Eblc_Table := Info;
+      elsif Find_Table (F, 'b', 'l', 'o', 'c', Info) then
+         F.Eblc_Table := Info;
+      end if;
+
+      if Find_Table (F, 'E', 'B', 'D', 'T', Info) then
+         F.Ebdt_Table := Info;
+      elsif Find_Table (F, 'b', 'd', 'a', 't', Info) then
+         F.Ebdt_Table := Info;
       end if;
 
       --  Layered colour glyphs: outlines plus a palette, rather than pictures.
@@ -2465,6 +2810,7 @@ package body Textrender.Fonts is
 
       if F.Outline_Kind = No_Outlines
         and then not Has_Colour_Bitmaps (F)
+        and then not Has_Coverage_Bitmaps (F)
       then
          --  Nothing to draw with: no outlines and no bitmaps either.
          return False;

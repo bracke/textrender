@@ -89,8 +89,17 @@ package Textrender.Fonts is
    --  outlines rather than an image, and would go through the rasterizer.
    type Colour_Image_Format is (No_Colour_Image, Png_Colour_Image);
 
+   --  Which table a colour bitmap came from, which says what its bearings
+   --  mean (see Colour_Bitmap).
+   type Colour_Bitmap_Source is (Cbdt_Source, Sbix_Source);
+
    type Colour_Bitmap is record
       Format : Colour_Image_Format := No_Colour_Image;
+
+      --  CBDT: Bearing_X is the image's left edge and Bearing_Y its top edge,
+      --  up from the baseline. sbix: they are the image's bottom-left corner
+      --  (originOffsetX, originOffsetY), y up from the baseline.
+      Source : Colour_Bitmap_Source := Cbdt_Source;
 
       --  Where the encoded image sits in the font's own bytes.
       Data_Offset : Natural := 0;
@@ -231,9 +240,10 @@ package Textrender.Fonts is
       Count       : out Natural)
       return Boolean;
 
-   --  Has this font got no outlines -- only colour bitmaps?
+   --  Has this font got no outlines -- only colour or coverage bitmaps?
    --
    --  Noto Color Emoji is exactly this: no glyf, no loca, nothing to rasterize.
+   --  So is a bitmap-only TrueType font of EBLC/EBDT strikes.
    --  Such a font loads, and every outline query answers empty rather than
    --  raising, so a caller can hold it in a fallback chain and ask it only for
    --  the codepoints it actually has.
@@ -248,6 +258,75 @@ package Textrender.Fonts is
       Glyph_Index : Natural;
       Pixel_Size  : Positive)
       return Colour_Bitmap;
+
+   --  Coverage bitmaps
+   --  ----------------
+   --  The embedded bitmaps of EBLC/EBDT (or Apple's bloc/bdat, the same
+   --  format): strikes of one-bit monochrome or 2-, 4- or 8-bit grey glyphs,
+   --  as bitmap-only TrueType fonts carry them. A font with such strikes and no
+   --  outlines loads (Is_Bitmap_Only). Index formats 1 to 5 and image formats
+   --  1, 2, 5, 6 and 7 are read, and composites (8, 9) of those; a composite
+   --  inside a composite answers "no bitmap".
+
+   --  A coverage glyph's size and placement in its strike.
+   --  @field Found Whether the glyph has a bitmap in the chosen strike.
+   --  @field Ppem The strike's pixels per em, vertically.
+   --  @field Ppem_X The strike's pixels per em, horizontally.
+   --  @field Bit_Depth 1, 2, 4 or 8.
+   --  @field Width Columns, at most 255.
+   --  @field Height Rows, at most 255.
+   --  @field Bearing_X Left edge from the pen position, in strike pixels.
+   --  @field Bearing_Y Top edge up from the baseline, in strike pixels.
+   --  @field Advance How far the pen moves, in strike pixels.
+   --  @field Strike The strike, for Read_Coverage.
+   type Coverage_Bitmap is record
+      Found     : Boolean := False;
+      Ppem      : Positive := 1;
+      Ppem_X    : Positive := 1;
+      Bit_Depth : Positive := 1;
+      Width     : Natural := 0;
+      Height    : Natural := 0;
+      Bearing_X : Integer := 0;
+      Bearing_Y : Integer := 0;
+      Advance   : Natural := 0;
+      Strike    : Natural := 0;
+   end record;
+
+   --  Coverage, 0 (none) to 255 (full), row by row from the top.
+   type Coverage_Buffer is array (Natural range <>) of Textrender.Alpha;
+
+   --  @param F A loaded font.
+   --  @return Whether F has EBLC/EBDT (or bloc/bdat) strikes.
+   function Has_Coverage_Bitmaps (F : Font) return Boolean;
+
+   --  The coverage bitmap of a glyph from the strike, among those holding
+   --  it, best matching Pixel_Size: the smallest at least that big, or the
+   --  largest when all are smaller. Found is False when no strike holds it.
+   --
+   --  @param F A loaded font.
+   --  @param Glyph_Index The glyph.
+   --  @param Pixel_Size The size wanted, in pixels per em.
+   --  @return Its size and placement.
+   function Coverage_Bitmap_For
+     (F           : Font;
+      Glyph_Index : Natural;
+      Pixel_Size  : Positive)
+      return Coverage_Bitmap;
+
+   --  Decode a glyph's coverage bitmap.
+   --
+   --  @param F The font Bitmap came from.
+   --  @param Glyph_Index The glyph Bitmap was asked for.
+   --  @param Bitmap Coverage_Bitmap_For's answer, with Found True.
+   --  @param Pixels Width * Height values, rows from the top.
+   --  @return False when the bitmap data is malformed or truncated.
+   function Read_Coverage
+     (F           : Font;
+      Glyph_Index : Natural;
+      Bitmap      : Coverage_Bitmap;
+      Pixels      : out Coverage_Buffer)
+      return Boolean
+   with Pre => Bitmap.Found and then Pixels'Length = Bitmap.Width * Bitmap.Height;
 
    function Glyph_Data_Range
      (F           : Font;
@@ -785,6 +864,11 @@ private
       Sbix_Table : Table_Info;
       Colr_Table : Table_Info;
       Cpal_Table : Table_Info;
+
+      --  Coverage bitmap strikes: EBLC indexes them and EBDT holds the images
+      --  (or bloc and bdat).
+      Eblc_Table : Table_Info;
+      Ebdt_Table : Table_Info;
 
       --  What the outlines are, and for CFF and CFF2 what drawing them needs.
       Outline_Kind : Outline_Format := No_Outlines;

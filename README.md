@@ -48,6 +48,15 @@ subroutine 3); any other OtherSubr just returns its arguments. Its charstring
 names and built-in encoding (StandardEncoding or the font's own) are read with
 the CFF functions above.
 
+Embedded bitmap strikes are read too: `Coverage_Bitmap_For (F, Glyph, Pixel_Size)`
+finds a glyph's monochrome or 2-, 4- or 8-bit grey bitmap in an EBLC/EBDT (or
+Apple bloc/bdat) strike -- among the strikes holding the glyph, the smallest at
+least `Pixel_Size`, else the largest -- and `Read_Coverage` decodes it into
+0 .. 255 coverage. Index formats 1 to 5 and image formats 1, 2, 5, 6 and 7 are
+read, and composites (8, 9) of those. A font with such strikes and no outlines
+loads (`Is_Bitmap_Only`), as a colour-bitmap font does. Every read stays within
+the EBDT table and the file; malformed data answers "no bitmap".
+
 The public API supports both Unicode codepoint lookup (`Get_Glyph`) and direct
 primary-font glyph-index lookup (`Get_Glyph_By_Index`) for callers that perform
 text shaping externally.

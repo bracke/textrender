@@ -51,14 +51,21 @@
 --  - Unicode mapping via cmap
 --  - Composite glyphs with transforms
 --  - Grayscale anti-aliasing
+--  - Embedded bitmap strikes (EBLC/EBDT, or bloc/bdat): monochrome and
+--    2/4/8-bit grey glyphs, for bitmap-only fonts too
+--    (Textrender.Fonts.Coverage_Bitmap_For, Read_Coverage)
 --
 --  Emoji Support
 --  -------------
 --  Textrender supports monochrome emoji and symbol glyphs when they are
 --  provided as standard TrueType outlines (glyf table).
 --
+--  Colour glyphs of CBDT/CBLC and sbix are located (Colour_Bitmap_For)
+--  and drawn only through a caller-supplied PNG decoder (Set_Image_Decoder).
+--
 --  Textrender does not support:
---    - Color emoji formats (CBDT/CBLC, sbix, COLR/CPAL, SVG)
+--    - Color emoji formats beyond that (COLR/CPAL is read for layered
+--      outlines only; SVG not at all)
 --    - Emoji sequences (ZWJ)
 --    - Variation selectors
 --    - Multi-codepoint grapheme clusters
