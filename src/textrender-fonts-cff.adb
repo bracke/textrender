@@ -1,5 +1,7 @@
 with Ada.Numerics.Long_Elementary_Functions;
 
+with Textrender.Fonts.CFF_Standard_Strings;
+
 package body Textrender.Fonts.CFF is
 
    use Ada.Numerics.Long_Elementary_Functions;
@@ -96,6 +98,8 @@ package body Textrender.Fonts.CFF is
 
    type Operand_Array is array (0 .. 512) of Real;
 
+   type Real_Array is array (Positive range <>) of Real;
+
    --  The values of the operators of a DICT that the outlines need.
    type Dict_Values is record
       Char_Strings  : Natural := 0;
@@ -108,6 +112,10 @@ package body Textrender.Fonts.CFF is
       Subrs         : Natural := 0;
       VS_Index      : Natural := 0;
       Type_2        : Boolean := True;
+      Encoding      : Natural := 0;
+      ROS           : Boolean := False;
+      Has_Matrix    : Boolean := False;
+      Matrix        : Outline_Matrix := (0.001, 0.0, 0.0, 0.001, 0.0, 0.0);
    end record;
 
    function To_Natural (V : Real) return Natural is
@@ -148,19 +156,72 @@ package body Textrender.Fonts.CFF is
                Push (Real (I16 (F, Pos + 1)) * 65_536.0 + Real (U16 (F, Pos + 3)));
                Pos := Pos + 5;
             elsif B0 = 30 then
-               --  A real: nibbles to the end marker; only its integer part
-               --  matters to the operators read here.
-               Pos := Pos + 1;
-               loop
-                  exit when Pos >= Last;
-                  declare
-                     B : constant Natural := U8 (F, Pos);
+               --  A real: decimal nibbles to the end marker (0-9 digits,
+               --  a point, b E, c E-, e minus, f end). Digits beyond what a
+               --  Long_Float holds and exponents past +-300 are bounded, so
+               --  a hostile number reads as a large finite value.
+               declare
+                  Mantissa : Real := 0.0;
+                  Scale    : Integer := 0;
+                  Exponent : Integer := 0;
+                  Negative : Boolean := False;
+                  Exp_Neg  : Boolean := False;
+                  In_Exp   : Boolean := False;
+                  Fraction : Boolean := False;
+                  Digits_N : Natural := 0;
+                  Ended    : Boolean := False;
+
+                  procedure Nibble (N : Natural) is
                   begin
-                     Pos := Pos + 1;
-                     exit when B mod 16 = 15 or else B / 16 = 15;
+                     case N is
+                        when 0 .. 9 =>
+                           if In_Exp then
+                              Exponent := Integer'Min (Exponent * 10 + N, 1_000);
+                           elsif Digits_N < 17 then
+                              Mantissa := Mantissa * 10.0 + Real (N);
+                              Digits_N := Digits_N + 1;
+                              if Fraction then
+                                 Scale := Scale - 1;
+                              end if;
+                           elsif not Fraction then
+                              Scale := Scale + 1;
+                           end if;
+                        when 10 =>
+                           Fraction := True;
+                        when 11 =>
+                           In_Exp := True;
+                        when 12 =>
+                           In_Exp := True;
+                           Exp_Neg := True;
+                        when 14 =>
+                           Negative := True;
+                        when 15 =>
+                           Ended := True;
+                        when others =>
+                           null;
+                     end case;
+                  end Nibble;
+               begin
+                  Pos := Pos + 1;
+                  while Pos < Last and then not Ended loop
+                     declare
+                        B : constant Natural := U8 (F, Pos);
+                     begin
+                        Pos := Pos + 1;
+                        Nibble (B / 16);
+                        if not Ended then
+                           Nibble (B mod 16);
+                        end if;
+                     end;
+                  end loop;
+                  declare
+                     Power : constant Integer :=
+                       Integer'Max (-290, Integer'Min (290, Scale + (if Exp_Neg then -Exponent else Exponent)));
+                     Value : constant Real := Mantissa * 10.0 ** Power;
+                  begin
+                     Push ((if Negative then -Value else Value));
                   end;
-               end loop;
-               Push (0.0);
+               end;
             elsif B0 <= 21 or else B0 in 22 .. 24 then
                declare
                   Op : Natural := B0;
@@ -180,6 +241,17 @@ package body Textrender.Fonts.CFF is
                         end if;
                      when 15 =>
                         Values.Charset := (if Top >= 1 then To_Natural (Stack (Top - 1)) else 0);
+                     when 16 =>
+                        Values.Encoding := (if Top >= 1 then To_Natural (Stack (Top - 1)) else 0);
+                     when 1_207 =>
+                        if Top >= 6 then
+                           Values.Matrix :=
+                             (Stack (Top - 6), Stack (Top - 5), Stack (Top - 4),
+                              Stack (Top - 3), Stack (Top - 2), Stack (Top - 1));
+                           Values.Has_Matrix := True;
+                        end if;
+                     when 1_230 =>
+                        Values.ROS := True;
                      when 19 =>
                         Values.Subrs := (if Top >= 1 then To_Natural (Stack (Top - 1)) else 0);
                      when 24 =>
@@ -247,11 +319,12 @@ package body Textrender.Fonts.CFF is
             Names    : constant Index_Info := Read_Index (F, T + U8 (F, T + 2), False, Next);
             Top_Dict : constant Index_Info := Read_Index (F, Next, False, Next);
             Strings  : constant Index_Info := Read_Index (F, Next, False, Next);
-            pragma Unreferenced (Names, Strings);
+            pragma Unreferenced (Names);
          begin
             if not Item (F, Top_Dict, 0, Top_First, Top_Last) then
                return;
             end if;
+            C.Strings := Strings;
             C.Global_Subrs := Read_Index (F, Next, False, Next);
          end;
       end if;
@@ -274,6 +347,16 @@ package body Textrender.Fonts.CFF is
       end if;
       C.Char_Strings := Read_Index (F, T + Top.Char_Strings, C.Version_2, Next);
       C.Charset := (if Top.Charset > 2 then T + Top.Charset else Top.Charset);
+      C.Encoding := (if Top.Encoding > 1 then T + Top.Encoding else Top.Encoding);
+      C.CID_Keyed := Top.ROS;
+      --  A FontMatrix that is degenerate or out of any sane range is ignored.
+      if Top.Has_Matrix
+        and then abs (Top.Matrix.A * Top.Matrix.D - Top.Matrix.B * Top.Matrix.C) > 1.0E-12
+        and then (for all V of Real_Array'(Top.Matrix.A, Top.Matrix.B, Top.Matrix.C, Top.Matrix.D) =>
+                    abs V <= 1.0E3)
+      then
+         C.Matrix := Top.Matrix;
+      end if;
       --  Each font dict's private DICT and its local subroutines.
       declare
          procedure Read_Private (FD : Natural; Size, At_Offset : Natural) is
@@ -414,6 +497,171 @@ package body Textrender.Fonts.CFF is
       return 0;
    end Glyph_Of_SID;
 
+   function Glyph_Of_Id (F : Font; Id : Natural; Glyph : out Natural) return Boolean is
+   begin
+      Glyph := 0;
+      if not F.CFF.Present or else F.CFF.Version_2 then
+         return False;
+      elsif Id = 0 then
+         return True;
+      end if;
+      Glyph := Glyph_Of_SID (F, Id);
+      return Glyph > 0;
+   end Glyph_Of_Id;
+
+   function Id_Of_Glyph (F : Font; Glyph : Natural; Id : out Natural) return Boolean is
+      C  : CFF_Info renames F.CFF;
+      CS : constant Natural := C.Charset;
+      N  : constant Natural := C.Char_Strings.Count;
+   begin
+      Id := 0;
+      if not C.Present or else C.Version_2 or else Glyph >= N then
+         return False;
+      elsif Glyph = 0 then
+         return True;
+      elsif CS = 0 then
+         --  ISOAdobe: glyph i is string id i, as far as the charset goes.
+         Id := Glyph;
+         return Glyph <= 228;
+      elsif CS <= 2 then
+         return False;
+      end if;
+      declare
+         Format : constant Natural := U8 (F, CS);
+         Pos    : Natural := CS + 1;
+         Next   : Natural := 1;
+      begin
+         case Format is
+            when 0 =>
+               Id := U16 (F, CS + 1 + 2 * (Glyph - 1));
+               return Has (F, CS + 1 + 2 * (Glyph - 1), 2);
+            when 1 | 2 =>
+               while Next < N and then Has (F, Pos, 1) loop
+                  declare
+                     First : constant Natural := U16 (F, Pos);
+                     Left  : constant Natural := (if Format = 1 then U8 (F, Pos + 2) else U16 (F, Pos + 2));
+                  begin
+                     if Glyph <= Next + Left then
+                        Id := First + (Glyph - Next);
+                        return True;
+                     end if;
+                     Next := Next + Left + 1;
+                     Pos := Pos + (if Format = 1 then 3 else 4);
+                  end;
+               end loop;
+               return False;
+            when others =>
+               return False;
+         end case;
+      end;
+   end Id_Of_Glyph;
+
+   function SID_String (F : Font; SID : Natural) return String is
+      First, Last : Natural;
+   begin
+      if SID < CFF_Standard_Strings.Count then
+         return CFF_Standard_Strings.Standard_String (SID);
+      elsif Item (F, F.CFF.Strings, SID - CFF_Standard_Strings.Count, First, Last) and then Last - First <= 255 then
+         declare
+            Result : String (1 .. Last - First);
+         begin
+            for I in Result'Range loop
+               Result (I) := Character'Val (U8 (F, First + I - 1));
+            end loop;
+            return Result;
+         end;
+      end if;
+      return "";
+   end SID_String;
+
+   function SID_Of_String (F : Font; Name : String; SID : out Natural) return Boolean is
+      Standard : constant Integer := CFF_Standard_Strings.Standard_SID (Name);
+      First, Last : Natural := 0;
+   begin
+      SID := 0;
+      if Standard >= 0 then
+         SID := Standard;
+         return True;
+      end if;
+      for I in 0 .. F.CFF.Strings.Count - 1 loop
+         if Item (F, F.CFF.Strings, I, First, Last) and then Last - First = Name'Length
+           and then (for all K in 0 .. Name'Length - 1 =>
+                       U8 (F, First + K) = Character'Pos (Name (Name'First + K)))
+         then
+            SID := CFF_Standard_Strings.Count + I;
+            return True;
+         end if;
+      end loop;
+      return False;
+   end SID_Of_String;
+
+   function Glyph_Of_Code (F : Font; Code : Natural; Glyph : out Natural) return Boolean is
+      C : CFF_Info renames F.CFF;
+      E : constant Natural := C.Encoding;
+   begin
+      Glyph := 0;
+      if not C.Present or else C.Version_2 or else C.CID_Keyed or else Code > 255 then
+         return False;
+      elsif E = 0 then
+         return SID_Of (Code) > 0 and then Glyph_Of_Id (F, SID_Of (Code), Glyph) and then Glyph > 0;
+      elsif E = 1 then
+         return False;
+      end if;
+      declare
+         Format : constant Natural := U8 (F, E) mod 128;
+         Pos    : Natural := E + 1;
+         Supplements : constant Boolean := U8 (F, E) >= 128;
+      begin
+         case Format is
+            when 0 =>
+               declare
+                  Codes : constant Natural := U8 (F, Pos);
+               begin
+                  for I in 1 .. Codes loop
+                     if U8 (F, Pos + I) = Code and then I < C.Char_Strings.Count then
+                        Glyph := I;
+                        return True;
+                     end if;
+                  end loop;
+                  Pos := Pos + 1 + Codes;
+               end;
+            when 1 =>
+               declare
+                  Ranges : constant Natural := U8 (F, Pos);
+                  Next   : Natural := 1;
+               begin
+                  for R in 0 .. Ranges - 1 loop
+                     declare
+                        First : constant Natural := U8 (F, Pos + 1 + 2 * R);
+                        Left  : constant Natural := U8 (F, Pos + 2 + 2 * R);
+                     begin
+                        if Code >= First and then Code <= First + Left then
+                           Glyph := Next + Code - First;
+                           return Glyph < C.Char_Strings.Count;
+                        end if;
+                        Next := Next + Left + 1;
+                     end;
+                  end loop;
+                  Pos := Pos + 1 + 2 * Ranges;
+               end;
+            when others =>
+               return False;
+         end case;
+         if Supplements then
+            declare
+               Count : constant Natural := U8 (F, Pos);
+            begin
+               for I in 0 .. Count - 1 loop
+                  if U8 (F, Pos + 1 + 3 * I) = Code then
+                     return Glyph_Of_Id (F, U16 (F, Pos + 2 + 3 * I), Glyph) and then Glyph > 0;
+                  end if;
+               end loop;
+            end;
+         end if;
+      end;
+      return False;
+   end Glyph_Of_Code;
+
    function Bias (Count : Natural) return Natural is
      (if Count < 1_240 then 107 elsif Count < 33_900 then 1_131 else 32_768);
 
@@ -432,9 +680,18 @@ package body Textrender.Fonts.CFF is
       Glyph  : Natural;
       M      : Outline_Matrix;
       Emit   : not null access procedure (Segment : Outline_Segment);
-      Budget : in out Natural)
+      Budget : in out Natural;
+      Status : in out Outline_Status)
    is
       C : CFF_Info renames F.CFF;
+
+      --  The first reason the outline is not whole is the one kept.
+      procedure Fail (Reason : Outline_Status) is
+      begin
+         if Status = Outline_Complete then
+            Status := Reason;
+         end if;
+      end Fail;
 
       --  One glyph's charstring through matrix T; Accented when it is a
       --  seac component, which may not be one again.
@@ -457,6 +714,7 @@ package body Textrender.Fonts.CFF is
          procedure Push (V : Real) is
          begin
             if Top >= Max_Stack then
+               Fail (Outline_Malformed);
                Done := True;
             else
                Stack (Top) := Clamp (V);
@@ -467,6 +725,7 @@ package body Textrender.Fonts.CFF is
          function Pop return Real is
          begin
             if Top = 0 then
+               Fail (Outline_Malformed);
                Done := True;
                return 0.0;
             end if;
@@ -478,6 +737,7 @@ package body Textrender.Fonts.CFF is
          begin
             if Budget < Points then
                Budget := 0;
+               Fail (Outline_Budget_Exhausted);
                Done := True;
                return False;
             end if;
@@ -555,7 +815,12 @@ package body Textrender.Fonts.CFF is
             A, B  : Natural;
             N     : constant Integer := Integer (Real'Max (-1.0E6, Real'Min (1.0E6, Index))) + Bias (Subrs.Count);
          begin
-            if Depth >= Max_Subroutine_Nesting or else N < 0 or else not Item (F, Subrs, N, A, B) then
+            if Depth >= Max_Subroutine_Nesting then
+               Fail (Outline_Limit_Exceeded);
+               Done := True;
+               return;
+            elsif N < 0 or else not Item (F, Subrs, N, A, B) then
+               Fail (Outline_Malformed);
                Done := True;
                return;
             end if;
@@ -590,6 +855,7 @@ package body Textrender.Fonts.CFF is
                      Pos := Pos + 1;
                      Ops := Ops + 1;
                      if Ops > Max_Charstring_Operators then
+                        Fail (Outline_Limit_Exceeded);
                         Done := True;
                         return;
                      end if;
@@ -601,6 +867,10 @@ package body Textrender.Fonts.CFF is
                            Stems := Stems + (Top - First_Argument (True, 0)) / 2;
                            Top := 0;
                            Pos := Pos + (Natural'Min (Stems, 1_000) + 7) / 8;
+                           if Pos > Last then
+                              Fail (Outline_Malformed);   --  a hint mask past the end
+                              Done := True;
+                           end if;
                         when 21 =>
                            declare
                               A : constant Natural := First_Argument (False, 2);
@@ -734,6 +1004,9 @@ package body Textrender.Fonts.CFF is
                                     AY       : constant Real := S (A + 1);
                                  begin
                                     Done := True;
+                                    if Base_G = 0 or else Accent_G = 0 then
+                                       Fail (Outline_Malformed);   --  a component the font does not have
+                                    end if;
                                     if Base_G > 0 then
                                        Draw (Base_G, T, True);
                                     end if;
@@ -741,6 +1014,8 @@ package body Textrender.Fonts.CFF is
                                        Draw (Accent_G, T * Translation (AX, AY), True);
                                     end if;
                                  end;
+                              elsif Top - A = 4 then
+                                 Fail (Outline_Malformed);   --  seac inside a seac component
                               end if;
                            end;
                            Done := True;
@@ -760,6 +1035,7 @@ package body Textrender.Fonts.CFF is
                               if N * (K + 1) <= Top then
                                  Top := Top - N * K;
                               else
+                                 Fail (Outline_Malformed);
                                  Done := True;
                               end if;
                            end;
@@ -887,6 +1163,7 @@ package body Textrender.Fonts.CFF is
                                        I : constant Integer := Integer (Real'Max (-1.0, Real'Min (1_000.0, Pop)));
                                     begin
                                        if Top = 0 then
+                                          Fail (Outline_Malformed);
                                           Done := True;
                                        else
                                           Push (Stack (Top - 1 - (if I < 0 or else I >= Top then 0 else I)));
@@ -908,12 +1185,16 @@ package body Textrender.Fonts.CFF is
                                           end;
                                        end if;
                                     end;
+                                 when 0 =>
+                                    Top := 0;   --  dotsection, deprecated: no effect
                                  when others =>
-                                    Top := 0;
+                                    Fail (Outline_Malformed);   --  a reserved operator
+                                    Done := True;
                               end case;
                            end;
                         when others =>
-                           Top := 0;
+                           Fail (Outline_Malformed);   --  a reserved operator
+                           Done := True;
                      end case;
                   end if;
                end;
@@ -924,6 +1205,10 @@ package body Textrender.Fonts.CFF is
       begin
          if Item (F, C.Char_Strings, G, First, Last) then
             Run (First, Last, 0);
+         elsif G >= C.Char_Strings.Count and then not Accented then
+            Fail (Outline_No_Such_Glyph);
+         else
+            Fail (Outline_Malformed);
          end if;
          if Open then
             Emit ((Kind => Close_Path, others => <>));
@@ -932,10 +1217,12 @@ package body Textrender.Fonts.CFF is
    begin
       if C.Present then
          Draw (Glyph, M, False);
+      else
+         Fail (Outline_No_Such_Glyph);
       end if;
    exception
       when others =>
-         null;
+         Fail (Outline_Malformed);
    end Outline;
 
 end Textrender.Fonts.CFF;

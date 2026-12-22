@@ -14,6 +14,22 @@ nesting, stack depth, operators and points per glyph). Any face of a `.ttc` or
 font units -- move, line, quadratic and cubic, composites resolved -- for a
 caller that draws it with its own transform, under a caller-given points budget.
 
+`Glyph_Outline` also comes with an `Outline_Status`: `Outline_Complete`, or
+why the glyph is not whole -- `Outline_No_Such_Glyph`, `Outline_Budget_Exhausted`,
+`Outline_Limit_Exceeded` (operators, subroutine nesting, composite depth or
+components) or `Outline_Malformed` (stack errors, missing subroutines or seac
+components, reserved operators, decreasing contour end points, data past the
+glyph's end) -- so a caller never mistakes part of a glyph for all of it.
+
+Fonts can be loaded from memory, for a caller holding embedded font bytes:
+`Load_From_Memory (F, Data, Face_Index)` reads a TrueType, OpenType or
+collection font exactly as `Load` reads the file, and `Load_CFF (F, Data)`
+loads a bare CFF font (the Compact Font Format on its own, as PDF embeds
+`FontFile3` `/Type1C` and `/CIDFontType0C`), name-keyed or CID-keyed, with its
+`Font_Matrix`. A CFF font's charset and built-in encoding are readable:
+`Glyph_Of_Name` and `Glyph_Name` (name-keyed), `Glyph_Of_CID` and
+`CID_Of_Glyph` (CID-keyed), `CFF_Encoding` and `Glyph_Of_Code`.
+
 The public API supports both Unicode codepoint lookup (`Get_Glyph`) and direct
 primary-font glyph-index lookup (`Get_Glyph_By_Index`) for callers that perform
 text shaping externally.

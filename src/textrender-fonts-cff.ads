@@ -33,6 +33,48 @@ private package Textrender.Fonts.CFF is
       Glyph  : Natural;
       M      : Outline_Matrix;
       Emit   : not null access procedure (Segment : Outline_Segment);
-      Budget : in out Natural);
+      Budget : in out Natural;
+      Status : in out Outline_Status);
+
+   --  The glyph a string id (name-keyed) or CID (CID-keyed) names through
+   --  the charset; id 0 is glyph 0.
+   --
+   --  @param F A font whose CFF table was parsed.
+   --  @param Id The string id or CID.
+   --  @param Glyph The glyph, 0 when not found.
+   --  @return Whether the charset maps Id.
+   function Glyph_Of_Id (F : Font; Id : Natural; Glyph : out Natural) return Boolean;
+
+   --  The string id (or CID) the charset gives a glyph.
+   --
+   --  @param F A font whose CFF table was parsed.
+   --  @param Glyph The glyph.
+   --  @param Id The id when found.
+   --  @return Whether the charset names Glyph.
+   function Id_Of_Glyph (F : Font; Glyph : Natural; Id : out Natural) return Boolean;
+
+   --  The string a string id stands for: a standard string or one of the
+   --  font's String INDEX.
+   --
+   --  @param F A font whose CFF table was parsed.
+   --  @param SID The string id.
+   --  @return The string; "" when there is none.
+   function SID_String (F : Font; SID : Natural) return String;
+
+   --  The string id of a string.
+   --
+   --  @param F A font whose CFF table was parsed.
+   --  @param Name The string.
+   --  @param SID Its id when found.
+   --  @return Whether the font or the standard strings have it.
+   function SID_Of_String (F : Font; Name : String; SID : out Natural) return Boolean;
+
+   --  The glyph a code selects through the built-in encoding.
+   --
+   --  @param F A font whose CFF table was parsed.
+   --  @param Code The code, 0 .. 255.
+   --  @param Glyph The glyph, 0 when not found.
+   --  @return Whether the encoding maps Code.
+   function Glyph_Of_Code (F : Font; Code : Natural; Glyph : out Natural) return Boolean;
 
 end Textrender.Fonts.CFF;

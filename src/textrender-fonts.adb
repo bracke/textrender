@@ -1,8 +1,8 @@
 with Ada.Unchecked_Conversion;
 with Ada.Directories;
+with Ada.Exceptions;
 with Ada.Numerics;
 with Ada.Numerics.Elementary_Functions; use Ada.Numerics.Elementary_Functions;
-with Ada.Streams;
 with Ada.Streams.Stream_IO;
 with Ada.Unchecked_Deallocation;
 
@@ -240,9 +240,18 @@ package body Textrender.Fonts is
       Glyph  : Natural;
       M      : Outline_Matrix;
       Emit   : not null access procedure (Segment : Outline_Segment);
-      Budget : in out Natural)
+      Budget : in out Natural;
+      Status : in out Outline_Status)
    is
       subtype Real is Long_Float;
+
+      --  The first reason the outline is not whole is the one kept.
+      procedure Fail (Reason : Outline_Status) is
+      begin
+         if Status = Outline_Complete then
+            Status := Reason;
+         end if;
+      end Fail;
 
       function U8 (F : Font; Offset : Natural) return Natural renames Safe_U8;
       function U16 (F : Font; Offset : Natural) return Natural renames Safe_U16;
@@ -251,9 +260,16 @@ package body Textrender.Fonts is
       procedure Glyph_Outline (G : Natural; T : Outline_Matrix; Depth : Natural) is
          First, Last : Natural;
       begin
-         if Depth > 8 or else not Checked_Glyph_Range (F, G, First, Last) or else Last <= First
-           or else not Has_Bytes (F, First, 10)
-         then
+         if Depth > 8 then
+            Fail (Outline_Limit_Exceeded);
+            return;
+         elsif not Checked_Glyph_Range (F, G, First, Last) then
+            Fail (if Depth = 0 and then G >= F.Num_Glyphs_V then Outline_No_Such_Glyph else Outline_Malformed);
+            return;
+         elsif Last <= First then
+            return;   --  an empty glyph, such as a space
+         elsif not Has_Bytes (F, First, 10) then
+            Fail (Outline_Malformed);
             return;
          end if;
          declare
@@ -271,9 +287,22 @@ package body Textrender.Fonts is
                   end record;
                   type Point_Array is array (Natural range <>) of Point_Data;
                begin
-                  if Count = 0 or else Count > Budget or else Count > 65_535 then
+                  if Count = 0 then
+                     return;
+                  elsif Count > 65_535 or else Code + 2 > Last then
+                     Fail (Outline_Malformed);
+                     return;
+                  elsif Count > Budget then
+                     Fail (Outline_Budget_Exhausted);
                      return;
                   end if;
+                  --  Contour end points must increase.
+                  for C in 1 .. Contours - 1 loop
+                     if U16 (F, Ends_At + 2 * C) <= U16 (F, Ends_At + 2 * (C - 1)) then
+                        Fail (Outline_Malformed);
+                        return;
+                     end if;
+                  end loop;
                   Budget := Budget - Count;
                   Flags_At := Code + 2 + U16 (F, Code);
                   declare
@@ -332,6 +361,11 @@ package body Textrender.Fonts is
                            Points (K).Y := V;
                         end;
                      end loop;
+                     if Pos > Last then
+                        --  The flags or coordinates run past the glyph's data.
+                        Fail (Outline_Malformed);
+                        return;
+                     end if;
                      declare
                         Start : Natural := 0;
                      begin
@@ -473,6 +507,11 @@ package body Textrender.Fonts is
                         More := (Flags / 32) mod 2 = 1;
                      end;
                   end loop;
+                  if More then
+                     Fail (Outline_Limit_Exceeded);   --  more than 64 components
+                  elsif Pos > Last then
+                     Fail (Outline_Malformed);
+                  end if;
                end;
             end if;
          end;
@@ -486,22 +525,67 @@ package body Textrender.Fonts is
       Glyph_Index : Natural;
       Budget      : in out Natural;
       Emit        : not null access procedure (Segment : Outline_Segment);
-      Transform   : Outline_Matrix := Outline_Identity) is
+      Transform   : Outline_Matrix := Outline_Identity)
+   is
+      Ignored : Outline_Status;
    begin
-      if not F.Is_Loaded then
-         return;
-      end if;
-      case F.Outline_Kind is
-         when CFF_Outlines | CFF2_Outlines =>
-            Textrender.Fonts.CFF.Outline (F, Glyph_Index, Transform, Emit, Budget);
-         when TrueType_Outlines =>
-            TrueType_Outline (F, Glyph_Index, Transform, Emit, Budget);
-         when No_Outlines =>
-            null;
-      end case;
+      Glyph_Outline (F, Glyph_Index, Budget, Emit, Ignored, Transform);
    exception
       when others =>
-         null;
+         null;   --  this variant never raised, not even for an exception of Emit
+   end Glyph_Outline;
+
+   --  Raised through the outline readers to stop them when Emit raised.
+   Emit_Raised : exception;
+
+   procedure Glyph_Outline
+     (F           : Font;
+      Glyph_Index : Natural;
+      Budget      : in out Natural;
+      Emit        : not null access procedure (Segment : Outline_Segment);
+      Status      : out Outline_Status;
+      Transform   : Outline_Matrix := Outline_Identity)
+   is
+      Caller_Error : Ada.Exceptions.Exception_Occurrence;
+      Raised       : Boolean := False;
+
+      --  Emit, with an exception of the caller's kept to re-raise once the
+      --  readers have stopped.
+      procedure Forward (Segment : Outline_Segment) is
+      begin
+         if not Raised then
+            Emit (Segment);
+         end if;
+      exception
+         when E : others =>
+            Ada.Exceptions.Save_Occurrence (Caller_Error, E);
+            Raised := True;
+            raise Emit_Raised;
+      end Forward;
+   begin
+      Status := Outline_Complete;
+      if not F.Is_Loaded then
+         Status := Outline_No_Such_Glyph;
+         return;
+      end if;
+      begin
+         case F.Outline_Kind is
+            when CFF_Outlines | CFF2_Outlines =>
+               Textrender.Fonts.CFF.Outline (F, Glyph_Index, Transform, Forward'Access, Budget, Status);
+            when TrueType_Outlines =>
+               TrueType_Outline (F, Glyph_Index, Transform, Forward'Access, Budget, Status);
+            when No_Outlines =>
+               Status := Outline_No_Such_Glyph;
+         end case;
+      exception
+         when others =>
+            if Status = Outline_Complete then
+               Status := Outline_Malformed;
+            end if;
+      end;
+      if Raised then
+         Ada.Exceptions.Reraise_Occurrence (Caller_Error);
+      end if;
    end Glyph_Outline;
 
    --  The most points read for a CFF glyph's bounds.
@@ -788,7 +872,9 @@ package body Textrender.Fonts is
       Metric_Off : Natural;
       Last_Off   : Natural;
    begin
-      if Glyph_Index < F.Number_Of_HMetrics_V then
+      if F.Number_Of_HMetrics_V = 0 then
+         return 0;   --  no hmtx: a bare CFF font
+      elsif Glyph_Index < F.Number_Of_HMetrics_V then
          Metric_Off := F.Hmtx_Table.Offset + Glyph_Index * 4;
          return U16 (F, Metric_Off);
       else
@@ -804,7 +890,9 @@ package body Textrender.Fonts is
       Metric_Off : Natural;
       Lsb_Off    : Natural;
    begin
-      if Glyph_Index < F.Number_Of_HMetrics_V then
+      if F.Number_Of_HMetrics_V = 0 then
+         return 0;   --  no hmtx: a bare CFF font
+      elsif Glyph_Index < F.Number_Of_HMetrics_V then
          Metric_Off := F.Hmtx_Table.Offset + Glyph_Index * 4;
          return I16 (F, Metric_Off + 2);
       else
@@ -2495,6 +2583,195 @@ package body Textrender.Fonts is
       return (if Face_Index = 0 then File else File & "#" & Image (Image'First + 1 .. Image'Last));
    end Face_Path;
 
+   --  The face of a font whose bytes are in F.Data: a collection's face
+   --  picked, the tables read. F is reset on failure.
+   function Finish_Load (F : in out Font; Face_Index : Natural) return Load_Result is
+   begin
+      --  A .ttc collection begins with the tag "ttcf". The real font offset tables are
+      --  listed after a 12-byte header, numFonts of them; Face_Index picks one.
+      if Has_Bytes (F, 0, 16)
+        and then Character'Val (F.Data (F.Data'First)) = 't'
+        and then Character'Val (F.Data (F.Data'First + 1)) = 't'
+        and then Character'Val (F.Data (F.Data'First + 2)) = 'c'
+        and then Character'Val (F.Data (F.Data'First + 3)) = 'f'
+      then
+         if Face_Index > 0
+           and then (Face_Index >= U32 (F, 8) or else not Has_Bytes (F, 12 + 4 * Face_Index, 4))
+         then
+            Reset (F);
+            return Load_Failed;
+         end if;
+
+         F.Sfnt_Base := U32 (F, 12 + 4 * Face_Index);
+      elsif Face_Index > 0 then
+         --  A single font has only face 0.
+         Reset (F);
+         return Load_Failed;
+      end if;
+
+      if not Parse_Tables (F) then
+         Reset (F);
+         return Load_Failed;
+      end if;
+
+      F.Is_Loaded := True;
+
+      return Loaded;
+   exception
+      when others =>
+         Reset (F);
+         return Load_Failed;
+   end Finish_Load;
+
+   --  Copies Data into a fresh buffer of F.
+   procedure Copy_In (F : in out Font; Data : Ada.Streams.Stream_Element_Array) is
+      use type Ada.Streams.Stream_Element_Offset;
+      Size : constant Natural := Natural (Data'Length);
+   begin
+      F.Data := new Font_Buffer (1 .. Size);
+      for I in 1 .. Size loop
+         F.Data (I) := Interfaces.Unsigned_8 (Data (Data'First + Ada.Streams.Stream_Element_Offset (I - 1)));
+      end loop;
+   end Copy_In;
+
+   function Load_From_Memory
+     (F          : in out Font;
+      Data       : Ada.Streams.Stream_Element_Array;
+      Face_Index : Natural := 0) return Load_Result
+   is
+      use type Ada.Streams.Stream_Element_Offset;
+   begin
+      Reset (F);
+      if Data'Length = 0 then
+         return Invalid_Input;
+      elsif Data'Length > Ada.Streams.Stream_Element_Offset (Natural'Last / 2) then
+         return Load_Failed;
+      end if;
+      Copy_In (F, Data);
+      return Finish_Load (F, Face_Index);
+   exception
+      when others =>
+         Reset (F);
+         return Load_Failed;
+   end Load_From_Memory;
+
+   function Load_CFF
+     (F    : in out Font;
+      Data : Ada.Streams.Stream_Element_Array) return Load_Result
+   is
+      use type Ada.Streams.Stream_Element_Offset;
+   begin
+      Reset (F);
+      if Data'Length = 0 then
+         return Invalid_Input;
+      elsif Data'Length > Ada.Streams.Stream_Element_Offset (Natural'Last / 2) then
+         return Load_Failed;
+      end if;
+      Copy_In (F, Data);
+      Textrender.Fonts.CFF.Parse (F, 0, Version_2 => False);
+      if not F.CFF.Present then
+         Reset (F);
+         return Load_Failed;
+      end if;
+      F.Bare_CFF := True;
+      F.Outline_Kind := CFF_Outlines;
+      F.Num_Glyphs_V := F.CFF.Char_Strings.Count;
+      --  Units per em from the FontMatrix's x scale, when it is a plain one.
+      declare
+         Scale : constant Long_Float := abs F.CFF.Matrix.A;
+         Units : constant Long_Float := (if Scale > 0.0 then 1.0 / Scale else 0.0);
+      begin
+         F.Units_Per_Em_V :=
+           (if Units >= 16.0 and then Units <= 16_384.0 then Positive (Long_Float'Rounding (Units)) else 1_000);
+      end;
+      F.Is_Loaded := True;
+      return Loaded;
+   exception
+      when others =>
+         Reset (F);
+         return Load_Failed;
+   end Load_CFF;
+
+   function Is_Bare_CFF (F : Font) return Boolean is (F.Is_Loaded and then F.Bare_CFF);
+
+   function Font_Matrix (F : Font) return Outline_Matrix is
+   begin
+      if F.Is_Loaded and then F.Outline_Kind in CFF_Outlines | CFF2_Outlines then
+         return F.CFF.Matrix;
+      end if;
+      declare
+         Scale : constant Long_Float := 1.0 / Long_Float (F.Units_Per_Em_V);
+      begin
+         return (Scale, 0.0, 0.0, Scale, 0.0, 0.0);
+      end;
+   end Font_Matrix;
+
+   function Has_CFF (F : Font) return Boolean is
+     (F.Is_Loaded and then F.Outline_Kind = CFF_Outlines and then F.CFF.Present);
+
+   function Is_CID_Keyed (F : Font) return Boolean is (Has_CFF (F) and then F.CFF.CID_Keyed);
+
+   function Glyph_Of_CID
+     (F     : Font;
+      CID   : Natural;
+      Glyph : out Natural) return Boolean is
+   begin
+      Glyph := 0;
+      return Is_CID_Keyed (F) and then Textrender.Fonts.CFF.Glyph_Of_Id (F, CID, Glyph);
+   end Glyph_Of_CID;
+
+   function CID_Of_Glyph
+     (F     : Font;
+      Glyph : Natural;
+      CID   : out Natural) return Boolean is
+   begin
+      CID := 0;
+      return Is_CID_Keyed (F) and then Textrender.Fonts.CFF.Id_Of_Glyph (F, Glyph, CID);
+   end CID_Of_Glyph;
+
+   function Glyph_Of_Name
+     (F     : Font;
+      Name  : String;
+      Glyph : out Natural) return Boolean
+   is
+      SID : Natural;
+   begin
+      Glyph := 0;
+      return Has_CFF (F) and then not F.CFF.CID_Keyed
+        and then Textrender.Fonts.CFF.SID_Of_String (F, Name, SID)
+        and then Textrender.Fonts.CFF.Glyph_Of_Id (F, SID, Glyph);
+   end Glyph_Of_Name;
+
+   function Glyph_Name (F : Font; Glyph : Natural) return String is
+      SID : Natural;
+   begin
+      if Has_CFF (F) and then not F.CFF.CID_Keyed and then Textrender.Fonts.CFF.Id_Of_Glyph (F, Glyph, SID) then
+         return Textrender.Fonts.CFF.SID_String (F, SID);
+      end if;
+      return "";
+   end Glyph_Name;
+
+   function CFF_Encoding (F : Font) return Builtin_Encoding is
+   begin
+      if not Has_CFF (F) or else F.CFF.CID_Keyed then
+         return No_Encoding;
+      end if;
+      case F.CFF.Encoding is
+         when 0 => return Standard_Encoding;
+         when 1 => return Expert_Encoding;
+         when others => return Custom_Encoding;
+      end case;
+   end CFF_Encoding;
+
+   function Glyph_Of_Code
+     (F     : Font;
+      Code  : Natural;
+      Glyph : out Natural) return Boolean is
+   begin
+      Glyph := 0;
+      return Has_CFF (F) and then Textrender.Fonts.CFF.Glyph_Of_Code (F, Code, Glyph);
+   end Glyph_Of_Code;
+
    function Load
      (F    : in out Font;
       Path : String) return Load_Result is
@@ -2576,36 +2853,7 @@ package body Textrender.Fonts is
          end if;
       end;
 
-      --  A .ttc collection begins with the tag "ttcf". The real font offset tables are
-      --  listed after a 12-byte header, numFonts of them; Face_Index picks one.
-      if Has_Bytes (F, 0, 16)
-        and then Character'Val (F.Data (F.Data'First)) = 't'
-        and then Character'Val (F.Data (F.Data'First + 1)) = 't'
-        and then Character'Val (F.Data (F.Data'First + 2)) = 'c'
-        and then Character'Val (F.Data (F.Data'First + 3)) = 'f'
-      then
-         if Face_Index > 0
-           and then (Face_Index >= U32 (F, 8) or else not Has_Bytes (F, 12 + 4 * Face_Index, 4))
-         then
-            Reset (F);
-            return Load_Failed;
-         end if;
-
-         F.Sfnt_Base := U32 (F, 12 + 4 * Face_Index);
-      elsif Face_Index > 0 then
-         --  A single font has only face 0.
-         Reset (F);
-         return Load_Failed;
-      end if;
-
-      if not Parse_Tables (F) then
-         Reset (F);
-         return Load_Failed;
-      end if;
-
-      F.Is_Loaded := True;
-
-      return Loaded;
+      return Finish_Load (F, Face_Index);
 
    exception
       when others =>

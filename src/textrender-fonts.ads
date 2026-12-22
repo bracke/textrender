@@ -1,3 +1,4 @@
+with Ada.Streams;
 with Interfaces;
 
 package Textrender.Fonts is
@@ -442,6 +443,169 @@ package Textrender.Fonts is
       Emit        : not null access procedure (Segment : Outline_Segment);
       Transform   : Outline_Matrix := Outline_Identity);
 
+   --  Whether a glyph's outline came out whole.
+   --
+   --  @value Outline_Complete Every step of the glyph was emitted (an empty
+   --  glyph, such as a space, is complete with no steps).
+   --  @value Outline_No_Such_Glyph The font has no outlines, is not loaded, or
+   --  has no glyph with this index; nothing was emitted.
+   --  @value Outline_Budget_Exhausted The points budget ran out; what was
+   --  emitted is only part of the glyph (a TrueType simple glyph emits nothing).
+   --  @value Outline_Limit_Exceeded A structural bound was reached: charstring
+   --  operators, subroutine nesting, composite depth or component count.
+   --  @value Outline_Malformed The glyph's data is invalid or truncated: stack
+   --  underflow or overflow, a missing subroutine or seac component, decreasing
+   --  contour end points, data past the glyph's end, or an unreadable record.
+   type Outline_Status is
+     (Outline_Complete,
+      Outline_No_Such_Glyph,
+      Outline_Budget_Exhausted,
+      Outline_Limit_Exceeded,
+      Outline_Malformed);
+
+   --  A glyph's outline as Glyph_Outline gives it, with whether it came out
+   --  whole: a caller that must not show part of a glyph as if it were all of
+   --  it checks Status. The first reason met is the one reported. An exception
+   --  raised by Emit stops the outline and is propagated to the caller; no
+   --  other exception leaves this procedure.
+   --
+   --  @param F The font.
+   --  @param Glyph_Index The glyph.
+   --  @param Budget Points that may still be read; what was read is taken off.
+   --  @param Emit Called with each step, in order.
+   --  @param Status Outline_Complete, or why the outline is not whole.
+   --  @param Transform Applied to every point as it is read.
+   procedure Glyph_Outline
+     (F           : Font;
+      Glyph_Index : Natural;
+      Budget      : in out Natural;
+      Emit        : not null access procedure (Segment : Outline_Segment);
+      Status      : out Outline_Status;
+      Transform   : Outline_Matrix := Outline_Identity);
+
+   --  Fonts in memory
+   --  ---------------
+   --  A caller holding a font's bytes, such as one embedded in a document,
+   --  loads it without a file. The bytes are copied; the caller's array may go
+   --  away afterwards.
+
+   --  Load face Face_Index of a TrueType, OpenType or collection font held in
+   --  memory, exactly as Load reads it from a file.
+   --
+   --  @param F The font, reset first.
+   --  @param Data The font file's bytes.
+   --  @param Face_Index Which face of a collection, counted from 0.
+   --  @return Loaded, Load_Failed, or Invalid_Input for empty Data.
+   function Load_From_Memory
+     (F          : in out Font;
+      Data       : Ada.Streams.Stream_Element_Array;
+      Face_Index : Natural := 0) return Load_Result;
+
+   --  Load a bare CFF font -- a Compact Font Format table on its own, not in
+   --  an OpenType wrapper, as a PDF embeds one (FontFile3 /Type1C or
+   --  /CIDFontType0C). The first font of its Name INDEX is used, name-keyed or
+   --  CID-keyed. Such a font has outlines and a charset but no character map
+   --  and no horizontal metrics: Lookup_Glyph finds nothing and Advance_Width
+   --  is 0, so the caller places glyphs by its own widths; Units_Per_Em is
+   --  taken from the FontMatrix (1000 by default), Ascent, Descent and
+   --  Line_Gap are 0.
+   --
+   --  @param F The font, reset first.
+   --  @param Data The CFF bytes (major version 1).
+   --  @return Loaded, Load_Failed, or Invalid_Input for empty Data.
+   function Load_CFF
+     (F    : in out Font;
+      Data : Ada.Streams.Stream_Element_Array) return Load_Result;
+
+   --  @param F The font.
+   --  @return Whether F was loaded by Load_CFF.
+   function Is_Bare_CFF (F : Font) return Boolean;
+
+   --  The map from glyph space (the units of Glyph_Outline's identity
+   --  transform) to text space, where one unit is the em: a CFF font's
+   --  FontMatrix (by default a 0.001 scale), else a scale of 1/Units_Per_Em.
+   --
+   --  @param F A loaded font.
+   --  @return The matrix.
+   function Font_Matrix (F : Font) return Outline_Matrix;
+
+   --  CFF charsets and encodings
+   --  --------------------------
+   --  A CFF font, bare or in an OpenType font, names its glyphs through its
+   --  charset: by glyph name (string id) in a name-keyed font, by CID in a
+   --  CID-keyed one. These read that mapping; for a font without CFF outlines
+   --  they find nothing. The predefined Expert and ExpertSubset charsets and
+   --  the predefined Expert encoding are not mapped (lookups through them find
+   --  nothing); ISOAdobe and StandardEncoding are.
+
+   --  @param F The font.
+   --  @return Whether its CFF outlines are CID-keyed (a ROS operator).
+   function Is_CID_Keyed (F : Font) return Boolean;
+
+   --  The glyph of a CID in a CID-keyed CFF font.
+   --
+   --  @param F The font.
+   --  @param CID The character identifier.
+   --  @param Glyph The glyph index when found; 0 otherwise.
+   --  @return Whether the charset maps CID (CID 0 is glyph 0).
+   function Glyph_Of_CID
+     (F     : Font;
+      CID   : Natural;
+      Glyph : out Natural) return Boolean;
+
+   --  The CID a CID-keyed CFF font's charset gives a glyph.
+   --
+   --  @param F The font.
+   --  @param Glyph The glyph index.
+   --  @param CID Its CID when found; 0 otherwise.
+   --  @return Whether the charset names Glyph (glyph 0 is CID 0).
+   function CID_Of_Glyph
+     (F     : Font;
+      Glyph : Natural;
+      CID   : out Natural) return Boolean;
+
+   --  The glyph a glyph name names in a name-keyed CFF font.
+   --
+   --  @param F The font.
+   --  @param Name A glyph name, such as "Aacute".
+   --  @param Glyph The glyph index when found; 0 otherwise.
+   --  @return Whether the charset has the name (".notdef" is glyph 0).
+   function Glyph_Of_Name
+     (F     : Font;
+      Name  : String;
+      Glyph : out Natural) return Boolean;
+
+   --  A glyph's name in a name-keyed CFF font.
+   --
+   --  @param F The font.
+   --  @param Glyph The glyph index.
+   --  @return Its name; "" when the font has none for it.
+   function Glyph_Name (F : Font; Glyph : Natural) return String;
+
+   --  Which built-in encoding a name-keyed CFF font has.
+   --
+   --  @value No_Encoding The font has no CFF outlines, or is CID-keyed.
+   --  @value Standard_Encoding The predefined StandardEncoding.
+   --  @value Expert_Encoding The predefined ExpertEncoding (not mapped).
+   --  @value Custom_Encoding An encoding of the font's own.
+   type Builtin_Encoding is (No_Encoding, Standard_Encoding, Expert_Encoding, Custom_Encoding);
+
+   --  @param F The font.
+   --  @return Its CFF built-in encoding.
+   function CFF_Encoding (F : Font) return Builtin_Encoding;
+
+   --  The glyph a one-byte character code selects through the CFF font's
+   --  built-in encoding (supplements included).
+   --
+   --  @param F The font.
+   --  @param Code The code, 0 .. 255.
+   --  @param Glyph The glyph index when found; 0 otherwise.
+   --  @return Whether the encoding maps Code to a glyph of the font.
+   function Glyph_Of_Code
+     (F     : Font;
+      Code  : Natural;
+      Glyph : out Natural) return Boolean;
+
 private
 
    type Font_Buffer is array (Positive range <>) of Interfaces.Unsigned_8;
@@ -483,6 +647,14 @@ private
       FD_Select    : Natural := 0;
       --  The charset's offset (0, 1, 2 for the predefined ones), for seac.
       Charset      : Natural := 0;
+      --  The String INDEX (CFF only), for glyph names.
+      Strings      : Index_Info;
+      --  The encoding: 0 Standard, 1 Expert, else where a custom one starts.
+      Encoding     : Natural := 0;
+      --  Whether the top DICT has ROS: CID-keyed.
+      CID_Keyed    : Boolean := False;
+      --  The top DICT's FontMatrix.
+      Matrix       : Outline_Matrix := (0.001, 0.0, 0.0, 0.001, 0.0, 0.0);
       --  CFF2: the regions of each item variation data, what a blend's
       --  deltas are counted by.
       Regions      : Natural_Array (0 .. Max_Regions - 1) := [others => 0];
@@ -491,6 +663,9 @@ private
 
    type Font is record
       Is_Loaded : Boolean := False;
+
+      --  Loaded by Load_CFF: no sfnt tables at all.
+      Bare_CFF : Boolean := False;
 
       Data : Font_Buffer_Access := null;
 
