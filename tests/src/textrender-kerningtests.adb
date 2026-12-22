@@ -312,6 +312,153 @@ package body Textrender.KerningTests is
       Assert (Sink >= 0, "malformed tables read without exceptions");
    end Test_Malformed;
 
+   --  Mark attachment. E (5) and F (6) are marks, A a base, B a two-part
+   --  ligature. Under 'mark': lookup 0, mark-to-base, E (class 0, anchor
+   --  50,0) and F (class 1, anchor 40,-10) on A, whose class 0 anchor is
+   --  300,700 and which has no class 1 anchor; lookup 1, an Extension to a
+   --  mark-to-ligature subtable, E on B's components at 100,600 and 400,650.
+   --  Under 'mkmk': lookup 2, F (anchor 10,0) on E (anchor 60,900). Lookup 3,
+   --  under 'kern', would attach F to A and must not be read.
+   E_Mark : constant := 5;
+   F_Mark : constant := 6;
+
+   type Anchor_Spec is record
+      Present : Boolean := True;
+      X, Y    : Integer := 0;
+   end record;
+   type Anchor_List is array (Positive range <>) of Anchor_Spec;
+
+   function Anchor (Spec : Anchor_Spec) return String is (U16 (1) & I16 (Spec.X) & I16 (Spec.Y));
+
+   --  A MarkArray: count, (class, anchor offset) records, then the anchors.
+   function Mark_Array (Classes : Natural_List; Anchors : Anchor_List) return String is
+      Header  : constant Natural := 2 + 4 * Classes'Length;
+      Records : Unbounded_String := +U16 (Classes'Length);
+      Bodies  : Unbounded_String;
+   begin
+      for I in Classes'Range loop
+         Append (Records, U16 (Classes (I)) & U16 (Header + Length (Bodies)));
+         Append (Bodies, Anchor (Anchors (Anchors'First + I - Classes'First)));
+      end loop;
+      return To_String (Records & Bodies);
+   end Mark_Array;
+
+   --  A BaseArray, Mark2Array or LigatureAttach: count rows of Classes anchor
+   --  offsets (0 for an absent anchor), then the anchors.
+   function Anchor_Matrix (Classes : Positive; Cells : Anchor_List) return String is
+      Header  : constant Natural := 2 + 2 * Cells'Length;
+      Records : Unbounded_String := +U16 (Cells'Length / Classes);
+      Bodies  : Unbounded_String;
+   begin
+      for Cell of Cells loop
+         if Cell.Present then
+            Append (Records, U16 (Header + Length (Bodies)));
+            Append (Bodies, Anchor (Cell));
+         else
+            Append (Records, U16 (0));
+         end if;
+      end loop;
+      return To_String (Records & Bodies);
+   end Anchor_Matrix;
+
+   --  A mark attachment subtable, format 1: the mark coverage, the coverage
+   --  of what marks attach to, the class count, the marks and the bases.
+   function Mark_Subtable (Marks, Bases : Natural_List; Classes : Positive; Mark_Part, Base_Part : String)
+                           return String
+   is
+      Mark_Cover : constant String := Coverage (Marks);
+      Base_Cover : constant String := Coverage (Bases);
+   begin
+      return U16 (1) & U16 (12) & U16 (12 + Mark_Cover'Length) & U16 (Classes)
+        & U16 (12 + Mark_Cover'Length + Base_Cover'Length)
+        & U16 (12 + Mark_Cover'Length + Base_Cover'Length + Mark_Part'Length)
+        & Mark_Cover & Base_Cover & Mark_Part & Base_Part;
+   end Mark_Subtable;
+
+   function Mark_GPOS return String is
+      To_Base : constant String := Mark_Subtable
+        ([E_Mark, F_Mark], [A], 2, Mark_Array ([0, 1], [(True, 50, 0), (True, 40, -10)]),
+         Anchor_Matrix (2, [(True, 300, 700), (Present => False, others => 0)]));
+      Ligature : constant String := Mark_Subtable
+        ([E_Mark], [B], 1, Mark_Array ([0], [(True, 50, 0)]),
+         Offset_List ([+Anchor_Matrix (1, [(True, 100, 600), (True, 400, 650)])]));
+      To_Mark : constant String := Mark_Subtable
+        ([F_Mark], [E_Mark], 1, Mark_Array ([0], [(True, 10, 0)]), Anchor_Matrix (1, [(True, 60, 900)]));
+      Wrong   : constant String := Mark_Subtable
+        ([F_Mark], [A], 1, Mark_Array ([0], [(True, 0, 0)]), Anchor_Matrix (1, [(True, 999, 999)]));
+      Lookups : constant String := Offset_List
+        ([+Lookup (4, [+To_Base]), +Lookup (9, [+(U16 (1) & U16 (5) & U32 (8) & Ligature)]),
+          +Lookup (6, [+To_Mark]), +Lookup (4, [+Wrong])]);
+      Features : constant String := Tagged_List
+        ("markmkmkkern", [+(U16 (0) & Index_List ([0, 1])), +(U16 (0) & Index_List ([2])),
+                          +(U16 (0) & Index_List ([3]))]);
+      Scripts  : constant String := Tagged_List ("DFLT", [+Script ([0, 1])]);
+   begin
+      return U16 (1) & U16 (0) & U16 (10) & U16 (10 + Scripts'Length) & U16 (10 + Scripts'Length + Features'Length)
+        & Scripts & Features & Lookups;
+   end Mark_GPOS;
+
+   procedure Expect_Mark (F : Font; Base, Mark : Natural; Kind : Mark_Attachment_Kind; X, Y : Integer;
+                          Message : String; Component : Natural := Natural'Last)
+   is
+      Found  : Boolean;
+      DX, DY : Integer;
+   begin
+      Mark_Offset (F, Base, Mark, Kind, Found, DX, DY, Component);
+      Assert (Found and then DX = X and then DY = Y,
+              Message & ": got " & Found'Image & DX'Image & DY'Image & ", expected" & X'Image & Y'Image);
+   end Expect_Mark;
+
+   procedure Expect_No_Mark (F : Font; Base, Mark : Natural; Kind : Mark_Attachment_Kind; Message : String) is
+      Found  : Boolean;
+      DX, DY : Integer;
+   begin
+      Mark_Offset (F, Base, Mark, Kind, Found, DX, DY);
+      Assert (not Found and then DX = 0 and then DY = 0, Message);
+   end Expect_No_Mark;
+
+   procedure Test_Marks (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Table : constant String := Mark_GPOS;
+      F     : Font;
+      Sink  : Integer := 0;
+   begin
+      Assert (Loaded (Sfnt (Base_Tables & [+"GPOS", +Table]), F), "mark font loads");
+      Assert (Has_Mark_Attachment (F) and then not Has_Kerning (F), "mark attachment found, no kerning");
+      Expect_Mark (F, A, E_Mark, Mark_To_Base, 250, 700, "mark to base");
+      Expect_No_Mark (F, A, F_Mark, Mark_To_Base, "a class without a base anchor, and not the kern lookup");
+      Expect_No_Mark (F, C, E_Mark, Mark_To_Base, "an uncovered base");
+      Expect_No_Mark (F, A, B, Mark_To_Base, "an uncovered mark");
+      Expect_Mark (F, B, E_Mark, Mark_To_Ligature, 350, 650, "mark to the last ligature component");
+      Expect_Mark (F, B, E_Mark, Mark_To_Ligature, 50, 600, "mark to the first component", Component => 0);
+      Expect_No_Mark (F, B, E_Mark, Mark_To_Base, "a ligature is not a base here");
+      Expect_Mark (F, E_Mark, F_Mark, Mark_To_Mark, 50, 900, "mark to mark");
+      Expect_No_Mark (F, E_Mark, F_Mark, Mark_To_Base, "mark to mark only under its kind");
+      Reset (F);
+      for Cut in 0 .. Table'Length loop
+         if Loaded (Sfnt (Base_Tables & [+"GPOS", +Table (Table'First .. Table'First + Cut - 1)]), F) then
+            for Kind in Mark_Attachment_Kind loop
+               for L in 0 .. Glyph_Count loop
+                  for M in 0 .. Glyph_Count loop
+                     declare
+                        Found  : Boolean;
+                        DX, DY : Integer;
+                     begin
+                        Mark_Offset (F, L, M, Kind, Found, DX, DY, Component => M);
+                        Sink := Sink + abs DX mod 7 + abs DY mod 7;
+                     end;
+                  end loop;
+               end loop;
+            end loop;
+         end if;
+         Reset (F);
+      end loop;
+      Assert (Loaded (Sfnt (Base_Tables), F) and then not Has_Mark_Attachment (F), "no mark attachment");
+      Expect_No_Mark (F, A, E_Mark, Mark_To_Base, "a font without GPOS attaches nothing");
+      Reset (F);
+      Assert (Sink >= 0, "truncated mark tables read without exceptions");
+   end Test_Marks;
+
    --  A kerned proportional face each host has: DejaVu Sans on Linux, Arial
    --  on macOS and Windows. Both kern A V closer.
    Real_Font_Candidates : constant array (Positive range <>) of access constant String :=
@@ -348,6 +495,22 @@ package body Textrender.KerningTests is
       Assert (Textrender.Kerning (R, Character'Pos ('A'), 16#10FFFD#) = 0.0,
               "a codepoint no font maps does not kern");
       Assert (Textrender.Kerning_By_Index (R, 1, 2, Font_Index => 5) = 0.0, "an absent fallback gives 0");
+      Assert (Textrender.Glyph_Index_For (R, Character'Pos ('A')) /= 0
+              and then Textrender.Glyph_Index_For (R, 16#10FFFD#) = 0, "glyph index for a codepoint");
+      Assert (Textrender.Kerning_By_Index (R, Textrender.Glyph_Index_For (R, Character'Pos ('A')),
+                                           Textrender.Glyph_Index_For (R, Character'Pos ('V')))
+              = Textrender.Kerning (R, Character'Pos ('A'), Character'Pos ('V')), "kerning by index agrees");
+      if Ada.Directories.Simple_Name (To_String (Path)) = "DejaVuSans.ttf" then
+         declare
+            Found  : Boolean;
+            DX, DY : Float;
+         begin
+            --  DejaVu Sans attaches the combining acute above a capital A.
+            Textrender.Mark_Offset (R, Textrender.Glyph_Index_For (R, Character'Pos ('A')),
+                                    Textrender.Glyph_Index_For (R, 16#301#), Textrender.Mark_To_Base, Found, DX, DY);
+            Assert (Found and then DX > 0.0 and then DY > 4.0, "acute on A" & DX'Image & DY'Image);
+         end;
+      end if;
    end Test_Renderer;
 
    overriding function Name (T : Textrender_Kerning_Case) return AUnit.Message_String is
@@ -366,6 +529,8 @@ package body Textrender.KerningTests is
         (T, Test_Malformed'Access, "truncated and garbage kerning tables");
       AUnit.Test_Cases.Registration.Register_Routine
         (T, Test_Renderer'Access, "renderer kerning in pixels for a real font");
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T, Test_Marks'Access, "GPOS mark to base, ligature and mark, feature selection, truncation");
    end Register_Tests;
 
 end Textrender.KerningTests;

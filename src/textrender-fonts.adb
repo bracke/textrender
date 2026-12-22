@@ -7,6 +7,7 @@ with Ada.Streams.Stream_IO;
 with Ada.Unchecked_Deallocation;
 
 with Textrender.Fonts.CFF;
+with Textrender.Fonts.Mark_Attachment;
 with Textrender.Fonts.Pair_Kerning;
 with Textrender.Fonts.Type1;
 
@@ -202,6 +203,26 @@ package body Textrender.Fonts is
    begin
       return (if Has_Kerning (F) then Pair_Kerning.Adjustment (F, Left, Right) else 0);
    end Kerning;
+
+   function Has_Mark_Attachment (F : Font) return Boolean is (F.Is_Loaded and then F.Mark_Count > 0);
+
+   procedure Mark_Offset
+     (F         : Font;
+      Base      : Natural;
+      Mark      : Natural;
+      Kind      : Mark_Attachment_Kind;
+      Found     : out Boolean;
+      DX, DY    : out Integer;
+      Component : Natural := Natural'Last) is
+   begin
+      if Has_Mark_Attachment (F) then
+         Mark_Attachment.Offset (F, Base, Mark, Kind, Component, Found, DX, DY);
+      else
+         Found := False;
+         DX := 0;
+         DY := 0;
+      end if;
+   end Mark_Offset;
 
    function Table_Offset
      (F   : Font;
@@ -2989,6 +3010,7 @@ package body Textrender.Fonts is
 
       F.Is_Loaded := True;
       Pair_Kerning.Index (F);
+      Mark_Attachment.Index (F);
 
       return Loaded;
    exception

@@ -134,6 +134,10 @@ package Textrender is
       Rasterize_Failed,
       Invalid_Input);
 
+   --  How a combining mark attaches to the glyph before it: to a base, to a
+   --  ligature's component, or to another mark (GPOS lookup types 4, 5, 6).
+   type Mark_Attachment_Kind is (Mark_To_Base, Mark_To_Ligature, Mark_To_Mark);
+
    --  8-bit alpha value.
    --
    --  0 means fully transparent.
@@ -403,6 +407,27 @@ package Textrender is
       Left_Index  : Natural;
       Right_Index : Natural;
       Font_Index  : Natural := 0) return Float;
+
+   --  The glyph index of C in the font of R's chain Font_Index_For names; 0
+   --  when no font of the chain maps C. Pairs with Kerning_By_Index and
+   --  Mark_Offset for callers mixing codepoints with shaped glyph indices.
+   function Glyph_Index_For (R : Renderer; C : Codepoint) return Natural;
+
+   --  Where a mark glyph's origin goes relative to the origin of the glyph it
+   --  attaches to, in pixels at R's pixel size, from the GPOS mark features
+   --  of one font of R's chain (0 for the primary, N for the Nth fallback;
+   --  see Textrender.Fonts.Mark_Offset for the tables read). DY is positive
+   --  upwards. Found is False, and DX and DY 0, when that font does not
+   --  attach Mark_Index to Base_Index.
+   procedure Mark_Offset
+     (R           : Renderer;
+      Base_Index  : Natural;
+      Mark_Index  : Natural;
+      Kind        : Mark_Attachment_Kind;
+      Found       : out Boolean;
+      DX, DY      : out Float;
+      Font_Index  : Natural := 0;
+      Component   : Natural := Natural'Last);
 
    --  Rasterize and cache every codepoint in the inclusive range First .. Last.
    --

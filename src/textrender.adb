@@ -405,6 +405,50 @@ package body Textrender is
       return 0.0;
    end Kerning_By_Index;
 
+   function Glyph_Index_For (R : Renderer; C : Codepoint) return Natural is
+      Source : constant Natural := Font_Index_For (R, C);
+      Index  : Natural := 0;
+   begin
+      if Source = 0 then
+         if Textrender.Fonts.Glyph_Index_Of (R.State.Font, C, Index) then
+            return Index;
+         end if;
+      elsif Textrender.Fonts.Glyph_Index_Of (R.State.Fallbacks.Constant_Reference (Source), C, Index) then
+         return Index;
+      end if;
+      return 0;
+   end Glyph_Index_For;
+
+   procedure Mark_Offset
+     (R           : Renderer;
+      Base_Index  : Natural;
+      Mark_Index  : Natural;
+      Kind        : Mark_Attachment_Kind;
+      Found       : out Boolean;
+      DX, DY      : out Float;
+      Font_Index  : Natural := 0;
+      Component   : Natural := Natural'Last)
+   is
+      procedure Read (F : Textrender.Fonts.Font) is
+         X, Y : Integer;
+         Scale : constant Float :=
+           Float (R.State.Pixel_Size) / Float (Natural'Max (1, Textrender.Fonts.Units_Per_Em (F)));
+      begin
+         Textrender.Fonts.Mark_Offset (F, Base_Index, Mark_Index, Kind, Found, X, Y, Component);
+         DX := Float (X) * Scale;
+         DY := Float (Y) * Scale;
+      end Read;
+   begin
+      Found := False;
+      DX := 0.0;
+      DY := 0.0;
+      if Font_Index = 0 then
+         Read (R.State.Font);
+      elsif Font_Index <= Natural (R.State.Fallbacks.Length) then
+         Read (R.State.Fallbacks.Constant_Reference (Font_Index));
+      end if;
+   end Mark_Offset;
+
    function Kerning (R : Renderer; Left, Right : Codepoint) return Float is
       Source : constant Natural := Font_Index_For (R, Left);
       Left_Index, Right_Index : Natural;

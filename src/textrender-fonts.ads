@@ -456,6 +456,32 @@ package Textrender.Fonts is
       Left  : Natural;
       Right : Natural) return Integer;
 
+   --  Mark attachment
+   --  ---------------
+   --  Where a combining mark goes on the glyph before it, from the GPOS
+   --  'mark' feature (mark-to-base, mark-to-ligature) and 'mkmk' feature
+   --  (mark-to-mark) of every script's default language system, format 1
+   --  subtables, also behind Extension lookups. Anchor formats 1 to 3 are
+   --  read for their coordinates only; device tables and contour points are
+   --  not applied. GDEF mark classes and lookup flags are not read.
+
+   --  @return Whether F has mark attachment this crate reads.
+   function Has_Mark_Attachment (F : Font) return Boolean;
+
+   --  Where Mark's origin goes relative to Base's origin, in font units, y up.
+   --
+   --  @param Base The glyph attached to: a base, a ligature, or a mark for Mark_To_Mark.
+   --  @param Component For Mark_To_Ligature, which component, from 0; past the last means the last.
+   --  @param Found Whether F attaches Mark to Base; DX and DY are 0 when not.
+   procedure Mark_Offset
+     (F         : Font;
+      Base      : Natural;
+      Mark      : Natural;
+      Kind      : Mark_Attachment_Kind;
+      Found     : out Boolean;
+      DX, DY    : out Integer;
+      Component : Natural := Natural'Last);
+
    --  Where one of the face's tables starts in the font's bytes, for a caller
    --  reading a table this crate does not (GSUB, GPOS, GDEF, kern, name...)
    --  through Byte_At, U16 and I16 after Has_Bytes. A table whose directory
@@ -802,6 +828,16 @@ private
    end record;
    type Kern_Subtable_Array is array (1 .. Max_Kern_Subtables) of Kern_Subtable;
 
+   --  A GPOS mark attachment subtable the 'mark' or 'mkmk' feature selects,
+   --  the lookup it belongs to, and its lookup type (4, 5 or 6).
+   Max_Mark_Subtables : constant := 64;
+   type Mark_Subtable is record
+      Lookup : Natural := 0;
+      Offset : Natural := 0;
+      Kind   : Natural := 0;
+   end record;
+   type Mark_Subtable_Array is array (1 .. Max_Mark_Subtables) of Mark_Subtable;
+
    --  A CFF INDEX: its count, offset size, where its offsets start and where
    --  its data starts (one byte before the first item, as offsets count
    --  from 1).
@@ -922,6 +958,10 @@ private
       Kern_Subtables : Kern_Subtable_Array;
       Kern_Count     : Natural := 0;
       Legacy_Kern    : Table_Info;
+
+      --  Mark attachment, found when the font loads.
+      Mark_Subtables : Mark_Subtable_Array;
+      Mark_Count     : Natural := 0;
    end record;
 
    --  Reads that answer 0 beyond the end of the font rather than raise, for
