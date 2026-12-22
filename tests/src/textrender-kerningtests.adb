@@ -312,10 +312,15 @@ package body Textrender.KerningTests is
       Assert (Sink >= 0, "malformed tables read without exceptions");
    end Test_Malformed;
 
+   --  A kerned proportional face each host has: DejaVu Sans on Linux, Arial
+   --  on macOS and Windows. Both kern A V closer.
    Real_Font_Candidates : constant array (Positive range <>) of access constant String :=
      [new String'("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
       new String'("/usr/share/fonts/TTF/DejaVuSans.ttf"),
-      new String'("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf")];
+      new String'("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf"),
+      new String'("/System/Library/Fonts/Supplemental/Arial.ttf"),
+      new String'("/Library/Fonts/Arial.ttf"),
+      new String'("C:\Windows\Fonts\arial.ttf")];
 
    procedure Test_Renderer (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
@@ -328,14 +333,16 @@ package body Textrender.KerningTests is
             exit;
          end if;
       end loop;
-      Assert (Length (Path) > 0, "DejaVu Sans is installed");
+      Assert (Length (Path) > 0, "a kerned host font (DejaVu Sans or Arial) is installed");
       Assert (Textrender.Load_Font (R, To_String (Path), 32, 16, 32, 512, 512) = Textrender.Success,
-              "DejaVu Sans loads");
+              To_String (Path) & " loads");
       Assert (Textrender.Font_Index_For (R, Character'Pos ('A')) = 0, "A comes from the primary font");
       Assert (Textrender.Kerning (R, Character'Pos ('A'), Character'Pos ('V')) < -0.5,
               "A V kerns closer");
-      Assert (Textrender.Kerning (R, Character'Pos ('T'), Character'Pos ('o')) < -0.5,
-              "T o kerns closer");
+      if Ada.Directories.Simple_Name (To_String (Path)) = "DejaVuSans.ttf" then
+         Assert (Textrender.Kerning (R, Character'Pos ('T'), Character'Pos ('o')) < -0.5,
+                 "T o kerns closer");
+      end if;
       Assert (Textrender.Kerning (R, Character'Pos ('l'), Character'Pos ('l')) = 0.0,
               "l l does not kern");
       Assert (Textrender.Kerning (R, Character'Pos ('A'), 16#10FFFD#) = 0.0,
