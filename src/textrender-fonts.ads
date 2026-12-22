@@ -411,8 +411,23 @@ package Textrender.Fonts is
    --  components included; a glyph past it is drawn as far as it got.
    Max_Charstring_Operators : constant := 50_000;
 
-   --  How deep CFF subroutine calls nest.
+   --  How deep CFF subroutine calls nest (the Type 2 charstring limit).
    Max_Subroutine_Nesting : constant := 10;
+
+   --  The deepest nesting a caller may allow: each level is a call frame.
+   Max_Allowed_Nesting : constant := 64;
+
+   --  Bounds on running one CFF glyph's charstrings.
+   --
+   --  @field Max_Operators Operators the glyph may run, its subroutines and
+   --  seac components included.
+   --  @field Max_Nesting How deep subroutine calls may nest (0: no calls).
+   type Charstring_Bounds is record
+      Max_Operators : Positive := Max_Charstring_Operators;
+      Max_Nesting   : Natural range 0 .. Max_Allowed_Nesting := Max_Subroutine_Nesting;
+   end record;
+
+   Default_Charstring_Bounds : constant Charstring_Bounds := (others => <>);
 
    --  A glyph's outline, step by step, through Transform.
    --
@@ -481,6 +496,27 @@ package Textrender.Fonts is
       Budget      : in out Natural;
       Emit        : not null access procedure (Segment : Outline_Segment);
       Status      : out Outline_Status;
+      Transform   : Outline_Matrix := Outline_Identity);
+
+   --  As Glyph_Outline with Status, with the caller's bounds on CFF and CFF2
+   --  charstrings in place of Max_Charstring_Operators and
+   --  Max_Subroutine_Nesting; a glyph past them stops with
+   --  Outline_Limit_Exceeded. TrueType glyphs ignore Bounds.
+   --
+   --  @param F The font.
+   --  @param Glyph_Index The glyph.
+   --  @param Budget Points that may still be read; what was read is taken off.
+   --  @param Emit Called with each step, in order.
+   --  @param Status Outline_Complete, or why the outline is not whole.
+   --  @param Bounds Operators of the whole glyph and subroutine nesting.
+   --  @param Transform Applied to every point as it is read.
+   procedure Glyph_Outline
+     (F           : Font;
+      Glyph_Index : Natural;
+      Budget      : in out Natural;
+      Emit        : not null access procedure (Segment : Outline_Segment);
+      Status      : out Outline_Status;
+      Bounds      : Charstring_Bounds;
       Transform   : Outline_Matrix := Outline_Identity);
 
    --  Fonts in memory

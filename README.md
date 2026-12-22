@@ -21,6 +21,12 @@ components) or `Outline_Malformed` (stack errors, missing subroutines or seac
 components, reserved operators, decreasing contour end points, data past the
 glyph's end) -- so a caller never mistakes part of a glyph for all of it.
 
+A CFF glyph runs at most `Max_Charstring_Operators` (50,000) operators, its
+subroutines and seac components included, with subroutines nested at most
+`Max_Subroutine_Nesting` (10) deep. A caller with its own limits passes a
+`Charstring_Bounds` to the `Glyph_Outline` variant that takes one (nesting up
+to `Max_Allowed_Nesting`, 64).
+
 Fonts can be loaded from memory, for a caller holding embedded font bytes:
 `Load_From_Memory (F, Data, Face_Index)` reads a TrueType, OpenType or
 collection font exactly as `Load` reads the file, and `Load_CFF (F, Data)`

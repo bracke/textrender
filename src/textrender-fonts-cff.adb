@@ -681,9 +681,13 @@ package body Textrender.Fonts.CFF is
       M      : Outline_Matrix;
       Emit   : not null access procedure (Segment : Outline_Segment);
       Budget : in out Natural;
-      Status : in out Outline_Status)
+      Status : in out Outline_Status;
+      Bounds : Charstring_Bounds := Default_Charstring_Bounds)
    is
       C : CFF_Info renames F.CFF;
+
+      --  Operators run by the whole glyph, seac components included.
+      Ops : Natural := 0;
 
       --  The first reason the outline is not whole is the one kept.
       procedure Fail (Reason : Outline_Status) is
@@ -703,7 +707,6 @@ package body Textrender.Fonts.CFF is
          Open      : Boolean := False;
          Stems     : Natural := 0;
          Width_Done : Boolean := C.Version_2;
-         Ops       : Natural := 0;
          Done      : Boolean := False;
          Transient : array (0 .. 31) of Real := [others => 0.0];
          FD        : constant Natural := Font_Dict (F, G);
@@ -815,7 +818,7 @@ package body Textrender.Fonts.CFF is
             A, B  : Natural;
             N     : constant Integer := Integer (Real'Max (-1.0E6, Real'Min (1.0E6, Index))) + Bias (Subrs.Count);
          begin
-            if Depth >= Max_Subroutine_Nesting then
+            if Depth >= Bounds.Max_Nesting then
                Fail (Outline_Limit_Exceeded);
                Done := True;
                return;
@@ -854,7 +857,7 @@ package body Textrender.Fonts.CFF is
                   else
                      Pos := Pos + 1;
                      Ops := Ops + 1;
-                     if Ops > Max_Charstring_Operators then
+                     if Ops > Bounds.Max_Operators then
                         Fail (Outline_Limit_Exceeded);
                         Done := True;
                         return;

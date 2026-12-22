@@ -544,6 +544,18 @@ package body Textrender.Fonts is
       Budget      : in out Natural;
       Emit        : not null access procedure (Segment : Outline_Segment);
       Status      : out Outline_Status;
+      Transform   : Outline_Matrix := Outline_Identity) is
+   begin
+      Glyph_Outline (F, Glyph_Index, Budget, Emit, Status, Default_Charstring_Bounds, Transform);
+   end Glyph_Outline;
+
+   procedure Glyph_Outline
+     (F           : Font;
+      Glyph_Index : Natural;
+      Budget      : in out Natural;
+      Emit        : not null access procedure (Segment : Outline_Segment);
+      Status      : out Outline_Status;
+      Bounds      : Charstring_Bounds;
       Transform   : Outline_Matrix := Outline_Identity)
    is
       Caller_Error : Ada.Exceptions.Exception_Occurrence;
@@ -571,7 +583,7 @@ package body Textrender.Fonts is
       begin
          case F.Outline_Kind is
             when CFF_Outlines | CFF2_Outlines =>
-               Textrender.Fonts.CFF.Outline (F, Glyph_Index, Transform, Forward'Access, Budget, Status);
+               Textrender.Fonts.CFF.Outline (F, Glyph_Index, Transform, Forward'Access, Budget, Status, Bounds);
             when TrueType_Outlines =>
                TrueType_Outline (F, Glyph_Index, Transform, Forward'Access, Budget, Status);
             when No_Outlines =>

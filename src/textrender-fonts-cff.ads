@@ -7,10 +7,12 @@
 --  hintmask's length, and ignored.
 --
 --  A charstring is bounded as hostile fonts need it to be: subroutines
---  nest at most Max_Subroutine_Nesting deep, the argument stack holds what
---  the format allows, a glyph runs at most Max_Charstring_Operators
---  operators, and the points drawn come from the caller's budget. Every
---  read past the end of the font reads 0.
+--  nest at most the caller's Charstring_Bounds.Max_Nesting deep (by default
+--  Max_Subroutine_Nesting), the argument stack holds what the format
+--  allows, a glyph runs at most Max_Operators operators (by default
+--  Max_Charstring_Operators), seac components included, and the points
+--  drawn come from the caller's budget. Every read past the end of the font
+--  reads 0.
 private package Textrender.Fonts.CFF is
 
    --  Read a font's CFF or CFF2 table, setting F.CFF (Present stays False
@@ -28,13 +30,16 @@ private package Textrender.Fonts.CFF is
    --  @param M Font units to the caller's space.
    --  @param Emit Called with each step.
    --  @param Budget Points that may still be drawn; spent.
+   --  @param Status Kept when not Outline_Complete; else why the outline stopped.
+   --  @param Bounds Operators of the whole glyph and subroutine nesting.
    procedure Outline
      (F      : Font;
       Glyph  : Natural;
       M      : Outline_Matrix;
       Emit   : not null access procedure (Segment : Outline_Segment);
       Budget : in out Natural;
-      Status : in out Outline_Status);
+      Status : in out Outline_Status;
+      Bounds : Charstring_Bounds := Default_Charstring_Bounds);
 
    --  The glyph a string id (name-keyed) or CID (CID-keyed) names through
    --  the charset; id 0 is glyph 0.

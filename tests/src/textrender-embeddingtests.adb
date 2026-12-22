@@ -85,7 +85,12 @@ package body Textrender.EmbeddingTests is
       Status : Outline_Status := Outline_Complete;
    end record;
 
-   function Summary (F : Font; Glyph : Natural; Budget : Natural := 1_000_000) return Outline_Summary is
+   function Summary
+     (F      : Font;
+      Glyph  : Natural;
+      Budget : Natural := 1_000_000;
+      Bounds : Charstring_Bounds := Default_Charstring_Bounds) return Outline_Summary
+   is
       S    : Outline_Summary;
       Left : Natural := Budget;
 
@@ -96,7 +101,7 @@ package body Textrender.EmbeddingTests is
          S.Sum_Y := S.Sum_Y + Segment.To.Y + Segment.Control_1.Y + Segment.Control_2.Y;
       end Each;
    begin
-      Glyph_Outline (F, Glyph, Left, Each'Access, S.Status);
+      Glyph_Outline (F, Glyph, Left, Each'Access, S.Status, Bounds);
       return S;
    end Summary;
 
@@ -395,6 +400,49 @@ package body Textrender.EmbeddingTests is
       Reset (Hostile);
    end Test_Outline_Status;
 
+   procedure Test_Charstring_Bounds (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Calls_Seen : Boolean := False;
+
+      --  Glyphs complete under the defaults: equal under explicit defaults,
+      --  stopped by one operator, and, when they call a subroutine, by no
+      --  nesting; the operator count spans seac components.
+      procedure Check (Path : String) is
+         F : Font := Opened (Path);
+      begin
+         for G in 1 .. Num_Glyphs (F) - 1 loop
+            declare
+               Default  : constant Outline_Summary := Summary (F, G);
+               Explicit : constant Outline_Summary :=
+                 Summary (F, G, Bounds => (Max_Operators => Max_Charstring_Operators,
+                                           Max_Nesting   => Max_Subroutine_Nesting));
+               Wide     : constant Outline_Summary :=
+                 Summary (F, G, Bounds => (Max_Operators => 10_000_000, Max_Nesting => Max_Allowed_Nesting));
+               One      : constant Outline_Summary := Summary (F, G, Bounds => (Max_Operators => 1, Max_Nesting => 10));
+               Flat     : constant Outline_Summary := Summary (F, G, Bounds => (Max_Operators => 50_000,
+                                                                               Max_Nesting   => 0));
+            begin
+               Assert (Default.Status = Outline_Complete, Path & ": glyph" & G'Image & " complete");
+               Assert (Same (Default, Explicit) and then Explicit.Status = Outline_Complete
+                       and then Same (Default, Wide) and then Wide.Status = Outline_Complete,
+                       Path & ": explicit bounds draw the same");
+               Assert (One.Status in Outline_Complete | Outline_Limit_Exceeded, Path & ": one operator");
+               if Default.Counts (Move_To) > 1 then
+                  Assert (One.Status = Outline_Limit_Exceeded, Path & ": glyph" & G'Image & " stopped by one operator");
+               end if;
+               Assert (Flat.Status in Outline_Complete | Outline_Limit_Exceeded, Path & ": no nesting");
+               Calls_Seen := Calls_Seen or else Flat.Status = Outline_Limit_Exceeded;
+            end;
+         end loop;
+         Reset (F);
+      end Check;
+   begin
+      Check (Seac_Font);
+      Check (CID_Font);
+      Check (CFF2_Font);
+      Assert (Calls_Seen, "some fixture glyph calls a subroutine, and no nesting stops it");
+   end Test_Charstring_Bounds;
+
    overriding
    function Name
      (T : Textrender_Embedding_Case) return AUnit.Message_String
@@ -416,6 +464,8 @@ package body Textrender.EmbeddingTests is
         (T, Test_Charsets'Access, "CFF charsets map names, CIDs and codes");
       AUnit.Test_Cases.Registration.Register_Routine
         (T, Test_Outline_Status'Access, "Glyph_Outline reports whether a glyph is complete");
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T, Test_Charstring_Bounds'Access, "Glyph_Outline applies the caller's charstring bounds");
    end Register_Tests;
 
 end Textrender.EmbeddingTests;
