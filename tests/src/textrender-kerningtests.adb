@@ -375,7 +375,9 @@ package body Textrender.KerningTests is
         & Mark_Cover & Base_Cover & Mark_Part & Base_Part;
    end Mark_Subtable;
 
-   function Mark_GPOS return String is
+   --  Tags names the three features: the mark-to-base and mark-to-ligature
+   --  lookups, the mark-to-mark lookup, and the kern lookup that is no mark.
+   function Mark_GPOS (Tags : String := "markmkmkkern") return String is
       To_Base : constant String := Mark_Subtable
         ([E_Mark, F_Mark], [A], 2, Mark_Array ([0, 1], [(True, 50, 0), (True, 40, -10)]),
          Anchor_Matrix (2, [(True, 300, 700), (Present => False, others => 0)]));
@@ -390,7 +392,7 @@ package body Textrender.KerningTests is
         ([+Lookup (4, [+To_Base]), +Lookup (9, [+(U16 (1) & U16 (5) & U32 (8) & Ligature)]),
           +Lookup (6, [+To_Mark]), +Lookup (4, [+Wrong])]);
       Features : constant String := Tagged_List
-        ("markmkmkkern", [+(U16 (0) & Index_List ([0, 1])), +(U16 (0) & Index_List ([2])),
+        (Tags, [+(U16 (0) & Index_List ([0, 1])), +(U16 (0) & Index_List ([2])),
                           +(U16 (0) & Index_List ([3]))]);
       Scripts  : constant String := Tagged_List ("DFLT", [+Script ([0, 1])]);
    begin
@@ -434,6 +436,14 @@ package body Textrender.KerningTests is
       Expect_No_Mark (F, B, E_Mark, Mark_To_Base, "a ligature is not a base here");
       Expect_Mark (F, E_Mark, F_Mark, Mark_To_Mark, 50, 900, "mark to mark");
       Expect_No_Mark (F, E_Mark, F_Mark, Mark_To_Base, "mark to mark only under its kind");
+      Reset (F);
+      --  Indic fonts attach marks above and below the base under abvm and blwm.
+      Assert (Loaded (Sfnt (Base_Tables & [+"GPOS", +Mark_GPOS ("abvmblwmkern")]), F), "abvm font loads");
+      Expect_Mark (F, A, E_Mark, Mark_To_Base, 250, 700, "mark to base under abvm");
+      Expect_Mark (F, E_Mark, F_Mark, Mark_To_Mark, 50, 900, "mark to mark under blwm");
+      Reset (F);
+      Assert (Loaded (Sfnt (Base_Tables & [+"GPOS", +Mark_GPOS ("abcddefgkern")]), F), "other font loads");
+      Assert (not Has_Mark_Attachment (F), "other features attach no marks");
       Reset (F);
       for Cut in 0 .. Table'Length loop
          if Loaded (Sfnt (Base_Tables & [+"GPOS", +Table (Table'First .. Table'First + Cut - 1)]), F) then

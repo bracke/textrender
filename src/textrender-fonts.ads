@@ -435,7 +435,7 @@ package Textrender.Fonts is
    --  Kerning
    --  -------
    --  The horizontal adjustment between two glyphs set side by side. It comes
-   --  from the GPOS 'kern' feature of every script's default language system:
+   --  from the GPOS 'kern' and 'dist' features of every script's default language system:
    --  pair adjustments in PairPos formats 1 and 2, also behind Extension
    --  lookups, summed over the feature's lookups, the first subtable covering
    --  the first glyph deciding within each. Only the first glyph's XAdvance is
@@ -459,8 +459,8 @@ package Textrender.Fonts is
    --  Mark attachment
    --  ---------------
    --  Where a combining mark goes on the glyph before it, from the GPOS
-   --  'mark' feature (mark-to-base, mark-to-ligature) and 'mkmk' feature
-   --  (mark-to-mark) of every script's default language system, format 1
+   --  'mark', 'abvm' and 'blwm' features (mark-to-base, mark-to-ligature) and
+   --  the 'mkmk' feature (mark-to-mark) of every script's default language system, format 1
    --  subtables, also behind Extension lookups. Anchor formats 1 to 3 are
    --  read for their coordinates only; device tables and contour points are
    --  not applied. GDEF mark classes and lookup flags are not read.
@@ -819,18 +819,18 @@ private
       Length : Natural := 0;
    end record;
 
-   --  A GPOS pair-adjustment subtable the 'kern' feature selects, and the
+   --  A GPOS pair-adjustment subtable the 'kern' or 'dist' feature selects, and the
    --  lookup it belongs to: a lookup's subtables are consecutive.
-   Max_Kern_Subtables : constant := 64;
+   Max_Kern_Subtables : constant := 128;
    type Kern_Subtable is record
       Lookup : Natural := 0;
       Offset : Natural := 0;
    end record;
    type Kern_Subtable_Array is array (1 .. Max_Kern_Subtables) of Kern_Subtable;
 
-   --  A GPOS mark attachment subtable the 'mark' or 'mkmk' feature selects,
+   --  A GPOS mark attachment subtable the 'mark', 'mkmk', 'abvm' or 'blwm' feature selects,
    --  the lookup it belongs to, and its lookup type (4, 5 or 6).
-   Max_Mark_Subtables : constant := 64;
+   Max_Mark_Subtables : constant := 256;
    type Mark_Subtable is record
       Lookup : Natural := 0;
       Offset : Natural := 0;

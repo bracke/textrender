@@ -34,6 +34,9 @@ package body Textrender.Fonts.Mark_Attachment is
       if GPOS /= 0 and then Safe_U16 (F, GPOS) = 1 then
          For_Each_Lookup (F, GPOS, "mark", Visit'Access);
          For_Each_Lookup (F, GPOS, "mkmk", Visit'Access);
+         --  Indic fonts attach marks above and below the base through these.
+         For_Each_Lookup (F, GPOS, "abvm", Visit'Access);
+         For_Each_Lookup (F, GPOS, "blwm", Visit'Access);
       end if;
    end Index;
 

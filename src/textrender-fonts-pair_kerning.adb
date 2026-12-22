@@ -56,6 +56,8 @@ package body Textrender.Fonts.Pair_Kerning is
             end Visit;
          begin
             Layout_Tables.For_Each_Lookup (F, GPOS, "kern", Visit'Access);
+            --  Indic fonts adjust distances between glyphs through dist.
+            Layout_Tables.For_Each_Lookup (F, GPOS, "dist", Visit'Access);
          end;
       end if;
       if F.Kern_Count = 0 and then Kern /= 0 and then Safe_U16 (F, Kern) = 0 then
