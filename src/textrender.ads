@@ -313,11 +313,12 @@ package Textrender is
       Style : Font_Style := Regular) return Status_Code;
 
    --  Return glyph metrics and atlas coordinates for a concrete font glyph
-   --  index in the primary loaded font.
+   --  index in one font of the chain: the primary font for Font_Index 0, the
+   --  Nth fallback for N (see Font_Index_For and Font_Path).
    --
    --  This is intended for callers that already performed shaping and received
-   --  glyph IDs from the same primary font face. It does not perform Unicode
-   --  cmap lookup and it does not consult fallback fonts.
+   --  glyph IDs from that font. It does not perform Unicode cmap lookup and it
+   --  does not fall back to another font.
    function Get_Glyph_By_Index
      (R           : in out Renderer;
       Glyph_Index : Natural;
