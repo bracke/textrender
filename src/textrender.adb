@@ -6,6 +6,7 @@ with Ada.Containers; use Ada.Containers;
 with Ada.Containers.Hashed_Maps;
 with Ada.Containers.Vectors;
 with Ada.Unchecked_Deallocation;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 
 package body Textrender is
 
@@ -67,9 +68,13 @@ package body Textrender is
       Hash            => Codepoint_Hash,
       Equivalent_Keys => "=");
 
+   package Path_Vectors is new Ada.Containers.Vectors (Positive, Unbounded_String);
+
    type Renderer_State is record
       Font          : Textrender.Fonts.Font;
       Fallbacks     : Font_Vectors.Vector;
+      --  The files the primary font (first) and each fallback were loaded from.
+      Paths         : Path_Vectors.Vector;
       Atlas         : Textrender.Atlases.Atlas;
       Cache         : Glyph_Caches.Map;
       Italic_Cache  : Glyph_Caches.Map;
@@ -120,6 +125,9 @@ package body Textrender is
       end loop;
 
       State.Fallbacks.Clear;
+      if not State.Paths.Is_Empty then
+         State.Paths.Set_Length (1);
+      end if;
    end Reset_Fallbacks;
 
    procedure Free_Rgba is new Ada.Unchecked_Deallocation
@@ -189,6 +197,7 @@ package body Textrender is
 
       Textrender.Fonts.Reset (R.State.Font);
       Reset_Fallbacks (R.State.all);
+      R.State.Paths.Clear;
       Textrender.Atlases.Reset (R.State.Atlas);
 
       R.State.Cache.Clear;
@@ -222,11 +231,13 @@ package body Textrender is
       Reset (R);
 
       Result := Textrender.Fonts.Load (R.State.Font, Path);
+      R.State.Paths.Clear;
 
       if Result /= Textrender.Fonts.Loaded then
          return Font_Load_Failed;
       end if;
 
+      R.State.Paths.Append (To_Unbounded_String (Path));
       R.State.Pixel_Size    := Pixel_Size;
       R.State.Cell_Width_V  := Cell_Width;
       R.State.Cell_Height_V := Cell_Height;
@@ -268,9 +279,14 @@ package body Textrender is
       end if;
 
       R.State.Fallbacks.Append (New_Font);
+      R.State.Paths.Append (To_Unbounded_String (Path));
 
       return Success;
    end Add_Fallback_Font;
+
+   function Font_Path (R : Renderer; Font_Index : Natural) return String is
+     (if R.State /= null and then Font_Index < Natural (R.State.Paths.Length)
+      then To_String (R.State.Paths (Font_Index + 1)) else "");
 
    -----------------------------
    --  Metrics

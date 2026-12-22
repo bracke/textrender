@@ -494,6 +494,10 @@ package body Textrender.KerningTests is
       Assert (Textrender.Load_Font (R, To_String (Path), 32, 16, 32, 512, 512) = Textrender.Success,
               To_String (Path) & " loads");
       Assert (Textrender.Font_Index_For (R, Character'Pos ('A')) = 0, "A comes from the primary font");
+      Assert (Textrender.Font_Path (R, 0) = To_String (Path) and then Textrender.Font_Path (R, 1) = "",
+              "the primary font's file");
+      Assert (Textrender.Add_Fallback_Font (R, To_String (Path)) = Textrender.Success
+              and then Textrender.Font_Path (R, 1) = To_String (Path), "a fallback's file");
       Assert (Textrender.Kerning (R, Character'Pos ('A'), Character'Pos ('V')) < -0.5,
               "A V kerns closer");
       if Ada.Directories.Simple_Name (To_String (Path)) = "DejaVuSans.ttf" then
@@ -521,6 +525,8 @@ package body Textrender.KerningTests is
             Assert (Found and then DX > 0.0 and then DY > 4.0, "acute on A" & DX'Image & DY'Image);
          end;
       end if;
+      Textrender.Reset (R);
+      Assert (Textrender.Font_Path (R, 0) = "", "no file after a reset");
    end Test_Renderer;
 
    overriding function Name (T : Textrender_Kerning_Case) return AUnit.Message_String is

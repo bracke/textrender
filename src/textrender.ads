@@ -392,6 +392,12 @@ package Textrender is
    --  and Kerning_By_Index take.
    function Font_Index_For (R : Renderer; C : Codepoint) return Natural;
 
+   --  The file one font of R's chain was loaded from (0 for the primary, N
+   --  for the Nth fallback), as given to Load_Font or Add_Fallback_Font; ""
+   --  when there is no such font. For callers that shape text with the font
+   --  Get_Glyph draws it with.
+   function Font_Path (R : Renderer; Font_Index : Natural) return String;
+
    --  Pair kerning in pixels at R's pixel size: what to add to Left's advance
    --  when Right follows it, from the font Get_Glyph draws them with (see
    --  Textrender.Fonts.Kerning for the tables read). 0 when the two come from
