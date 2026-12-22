@@ -326,13 +326,15 @@ package Textrender.Fonts is
    --  A face draws with TrueType quadratic outlines (glyf) or, in an OpenType
    --  font with PostScript outlines, CFF or CFF2 Type 2 charstrings: cubic
    --  curves, subroutines, CID-keyed font dicts with FDSelect, seac accents,
-   --  and a CFF2 variable font's blends at its default instance. Hints are
-   --  ignored. A colour bitmap font may have none.
+   --  and a CFF2 variable font's blends at its default instance. A font read
+   --  by Load_Type1 draws with Type 1 charstrings. Hints are ignored. A
+   --  colour bitmap font may have none.
    type Outline_Format is
      (No_Outlines,
       TrueType_Outlines,
       CFF_Outlines,
-      CFF2_Outlines);
+      CFF2_Outlines,
+      Type1_Outlines);
 
    --  Which outlines a loaded font draws with.
    --
@@ -557,9 +559,44 @@ package Textrender.Fonts is
    --  @return Whether F was loaded by Load_CFF.
    function Is_Bare_CFF (F : Font) return Boolean;
 
+   --  Load a Type 1 font program: a PFB file, a PFA file, or the clear and
+   --  encrypted parts of a PDF FontFile stream. The eexec part may be binary
+   --  or hexadecimal. Only fixed tokens are read (/FontMatrix and /Encoding in
+   --  the clear text, /lenIV, /Subrs and /CharStrings in the private part);
+   --  no PostScript is run. Glyphs are the charstrings in the order of the
+   --  font, .notdef moved to glyph 0 (an empty one made when the font has
+   --  none). Like a bare CFF font it has no character map and no metrics:
+   --  Lookup_Glyph finds nothing, Advance_Width is 0, Ascent, Descent and
+   --  Line_Gap are 0; Units_Per_Em comes from the FontMatrix (1000 by
+   --  default). Glyph_Of_Name, Glyph_Name, CFF_Encoding and Glyph_Of_Code
+   --  read its charstring names and built-in encoding.
+   --
+   --  Outlines run its Type 1 charstrings (Outline_Format Type1_Outlines):
+   --  every path and arithmetic operator, subroutines, seac accents, and the
+   --  standard OtherSubrs natively -- flex as its two curves, hint
+   --  replacement as subroutine 3; any other OtherSubr just returns its
+   --  arguments. Hints are ignored. Charstring_Bounds bound the operators
+   --  and subroutine nesting as for CFF.
+   --
+   --  @param F The font, reset first.
+   --  @param Data The font program.
+   --  @param Clear_Length Where the encrypted part starts (a PDF stream's
+   --  /Length1), or 0 to find it after the eexec token. A Clear_Length whose
+   --  clear text holds no eexec is ignored.
+   --  @return Loaded, Load_Failed, or Invalid_Input for empty Data.
+   function Load_Type1
+     (F            : in out Font;
+      Data         : Ada.Streams.Stream_Element_Array;
+      Clear_Length : Natural := 0) return Load_Result;
+
+   --  @param F The font.
+   --  @return Whether F was loaded by Load_Type1.
+   function Is_Type1 (F : Font) return Boolean;
+
    --  The map from glyph space (the units of Glyph_Outline's identity
-   --  transform) to text space, where one unit is the em: a CFF font's
-   --  FontMatrix (by default a 0.001 scale), else a scale of 1/Units_Per_Em.
+   --  transform) to text space, where one unit is the em: a CFF or Type 1
+   --  font's FontMatrix (by default a 0.001 scale), else a scale of
+   --  1/Units_Per_Em.
    --
    --  @param F A loaded font.
    --  @return The matrix.
@@ -697,6 +734,28 @@ private
       Region_Sets  : Natural := 0;
    end record;
 
+   --  A Type 1 font, as Load_Type1 rebuilds it in the font's buffer: the
+   --  decrypted charstrings, subroutines and glyph names, and tables of
+   --  big-endian 32-bit offsets and lengths into them.
+   --
+   --  @field Present Whether the font is a Type 1 font.
+   --  @field Glyphs_At Per glyph (0 is .notdef): name offset, name length,
+   --  charstring offset, charstring length.
+   --  @field Subrs_At Per subroutine: offset, length (both 0 when absent).
+   --  @field Subr_Count How many subroutines the font declares.
+   --  @field Encoding_At 256 16-bit glyph indices of the built-in encoding (0: none).
+   --  @field Standard Whether the built-in encoding is StandardEncoding.
+   --  @field Matrix The FontMatrix.
+   type Type1_Info is record
+      Present     : Boolean := False;
+      Glyphs_At   : Natural := 0;
+      Subrs_At    : Natural := 0;
+      Subr_Count  : Natural := 0;
+      Encoding_At : Natural := 0;
+      Standard    : Boolean := True;
+      Matrix      : Outline_Matrix := (0.001, 0.0, 0.0, 0.001, 0.0, 0.0);
+   end record;
+
    type Font is record
       Is_Loaded : Boolean := False;
 
@@ -730,6 +789,7 @@ private
       --  What the outlines are, and for CFF and CFF2 what drawing them needs.
       Outline_Kind : Outline_Format := No_Outlines;
       CFF          : CFF_Info;
+      T1           : Type1_Info;
 
       Units_Per_Em_V        : Positive := 1;
       Index_To_Loc_Format_V : Integer := 0;

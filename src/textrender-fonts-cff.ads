@@ -74,6 +74,12 @@ private package Textrender.Fonts.CFF is
    --  @return Whether the font or the standard strings have it.
    function SID_Of_String (F : Font; Name : String; SID : out Natural) return Boolean;
 
+   --  The string id StandardEncoding gives a code (seac's base and accent).
+   --
+   --  @param Code The code, 0 .. 255.
+   --  @return The string id; 0 (.notdef) when the encoding has none.
+   function SID_Of (Code : Natural) return Natural;
+
    --  The glyph a code selects through the built-in encoding.
    --
    --  @param F A font whose CFF table was parsed.

@@ -36,6 +36,18 @@ loads a bare CFF font (the Compact Font Format on its own, as PDF embeds
 `Glyph_Of_Name` and `Glyph_Name` (name-keyed), `Glyph_Of_CID` and
 `CID_Of_Glyph` (CID-keyed), `CFF_Encoding` and `Glyph_Of_Code`.
 
+`Load_Type1 (F, Data, Clear_Length)` loads a Type 1 font: a PFB, a PFA, or a
+PDF `FontFile` stream (pass its `/Length1`, or 0 to find the encrypted part
+after `eexec`), binary or hexadecimal. Only fixed tokens are read --
+`/FontMatrix` and `/Encoding` in the clear text, `/lenIV`, `/Subrs` and
+`/CharStrings` in the decrypted private part -- and no PostScript is run. Its
+glyphs draw from their Type 1 charstrings (`Type1_Outlines`), bounded like CFF
+glyphs: every path and arithmetic operator, subroutines, seac accents, and the
+standard OtherSubrs natively (flex as its two curves, hint replacement as
+subroutine 3); any other OtherSubr just returns its arguments. Its charstring
+names and built-in encoding (StandardEncoding or the font's own) are read with
+the CFF functions above.
+
 The public API supports both Unicode codepoint lookup (`Get_Glyph`) and direct
 primary-font glyph-index lookup (`Get_Glyph_By_Index`) for callers that perform
 text shaping externally.

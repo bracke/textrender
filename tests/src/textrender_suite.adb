@@ -2,6 +2,7 @@ with AUnit.Test_Cases;
 with Textrender.BasicTests;
 with Textrender.EmbeddingTests;
 with Textrender.OutlineTests;
+with Textrender.Type1Tests;
 
 package body Textrender_Suite is
 
@@ -12,6 +13,7 @@ package body Textrender_Suite is
       Ret.Add_Test (Test_Case_Access'(new Textrender.BasicTests.Textrender_Basic_Case));
       Ret.Add_Test (Test_Case_Access'(new Textrender.OutlineTests.Textrender_Outline_Case));
       Ret.Add_Test (Test_Case_Access'(new Textrender.EmbeddingTests.Textrender_Embedding_Case));
+      Ret.Add_Test (Test_Case_Access'(new Textrender.Type1Tests.Textrender_Type1_Case));
 
       return Ret;
    end Suite;

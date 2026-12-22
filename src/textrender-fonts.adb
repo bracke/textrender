@@ -7,6 +7,7 @@ with Ada.Streams.Stream_IO;
 with Ada.Unchecked_Deallocation;
 
 with Textrender.Fonts.CFF;
+with Textrender.Fonts.Type1;
 
 package body Textrender.Fonts is
 
@@ -584,6 +585,8 @@ package body Textrender.Fonts is
          case F.Outline_Kind is
             when CFF_Outlines | CFF2_Outlines =>
                Textrender.Fonts.CFF.Outline (F, Glyph_Index, Transform, Forward'Access, Budget, Status, Bounds);
+            when Type1_Outlines =>
+               Textrender.Fonts.Type1.Outline (F, Glyph_Index, Transform, Forward'Access, Budget, Status, Bounds);
             when TrueType_Outlines =>
                TrueType_Outline (F, Glyph_Index, Transform, Forward'Access, Budget, Status);
             when No_Outlines =>
@@ -732,7 +735,7 @@ package body Textrender.Fonts is
       Last  := 0;
 
       --  A CFF font has no glyf data.
-      if Glyph_Index >= F.Num_Glyphs_V or else F.Outline_Kind in CFF_Outlines | CFF2_Outlines then
+      if Glyph_Index >= F.Num_Glyphs_V or else F.Outline_Kind in CFF_Outlines | CFF2_Outlines | Type1_Outlines then
          return False;
       end if;
 
@@ -763,7 +766,7 @@ package body Textrender.Fonts is
       Has_XY_Scale : Boolean;
       Has_2x2      : Boolean;
    begin
-      if Depth > Max_Composite_Depth or else F.Outline_Kind in CFF_Outlines | CFF2_Outlines then
+      if Depth > Max_Composite_Depth or else F.Outline_Kind in CFF_Outlines | CFF2_Outlines | Type1_Outlines then
          return Glyph_Index;
       end if;
 
@@ -848,7 +851,7 @@ package body Textrender.Fonts is
          return False;
       end if;
 
-      if F.Outline_Kind in CFF_Outlines | CFF2_Outlines then
+      if F.Outline_Kind in CFF_Outlines | CFF2_Outlines | Type1_Outlines then
          B := CFF_Glyph_Bounds (F, Glyph_Index);
          return True;
       end if;
@@ -2037,7 +2040,7 @@ package body Textrender.Fonts is
    begin
       return Has_Colour_Bitmaps (F)
         and then not (F.Loca_Table.Found and then F.Glyf_Table.Found)
-        and then F.Outline_Kind not in CFF_Outlines | CFF2_Outlines;
+        and then F.Outline_Kind not in CFF_Outlines | CFF2_Outlines | Type1_Outlines;
    end Is_Bitmap_Only;
 
    --  A signed byte read as Ada sees it: CBDT's small metrics store bearings as
@@ -2706,10 +2709,48 @@ package body Textrender.Fonts is
 
    function Is_Bare_CFF (F : Font) return Boolean is (F.Is_Loaded and then F.Bare_CFF);
 
+   function Load_Type1
+     (F            : in out Font;
+      Data         : Ada.Streams.Stream_Element_Array;
+      Clear_Length : Natural := 0) return Load_Result
+   is
+      use type Ada.Streams.Stream_Element_Offset;
+   begin
+      Reset (F);
+      if Data'Length = 0 then
+         return Invalid_Input;
+      elsif Data'Length > Ada.Streams.Stream_Element_Offset (Natural'Last / 4) then
+         return Load_Failed;
+      end if;
+      Textrender.Fonts.Type1.Parse (F, Data, Clear_Length);
+      if not F.T1.Present then
+         Reset (F);
+         return Load_Failed;
+      end if;
+      F.Outline_Kind := Type1_Outlines;
+      declare
+         Scale : constant Long_Float := abs F.T1.Matrix.A;
+         Units : constant Long_Float := (if Scale > 0.0 then 1.0 / Scale else 0.0);
+      begin
+         F.Units_Per_Em_V :=
+           (if Units >= 16.0 and then Units <= 16_384.0 then Positive (Long_Float'Rounding (Units)) else 1_000);
+      end;
+      F.Is_Loaded := True;
+      return Loaded;
+   exception
+      when others =>
+         Reset (F);
+         return Load_Failed;
+   end Load_Type1;
+
+   function Is_Type1 (F : Font) return Boolean is (F.Is_Loaded and then F.T1.Present);
+
    function Font_Matrix (F : Font) return Outline_Matrix is
    begin
       if F.Is_Loaded and then F.Outline_Kind in CFF_Outlines | CFF2_Outlines then
          return F.CFF.Matrix;
+      elsif Is_Type1 (F) then
+         return F.T1.Matrix;
       end if;
       declare
          Scale : constant Long_Float := 1.0 / Long_Float (F.Units_Per_Em_V);
@@ -2749,6 +2790,9 @@ package body Textrender.Fonts is
       SID : Natural;
    begin
       Glyph := 0;
+      if Is_Type1 (F) then
+         return Textrender.Fonts.Type1.Glyph_Of_Name (F, Name, Glyph);
+      end if;
       return Has_CFF (F) and then not F.CFF.CID_Keyed
         and then Textrender.Fonts.CFF.SID_Of_String (F, Name, SID)
         and then Textrender.Fonts.CFF.Glyph_Of_Id (F, SID, Glyph);
@@ -2757,7 +2801,9 @@ package body Textrender.Fonts is
    function Glyph_Name (F : Font; Glyph : Natural) return String is
       SID : Natural;
    begin
-      if Has_CFF (F) and then not F.CFF.CID_Keyed and then Textrender.Fonts.CFF.Id_Of_Glyph (F, Glyph, SID) then
+      if Is_Type1 (F) then
+         return Textrender.Fonts.Type1.Glyph_Name (F, Glyph);
+      elsif Has_CFF (F) and then not F.CFF.CID_Keyed and then Textrender.Fonts.CFF.Id_Of_Glyph (F, Glyph, SID) then
          return Textrender.Fonts.CFF.SID_String (F, SID);
       end if;
       return "";
@@ -2765,7 +2811,9 @@ package body Textrender.Fonts is
 
    function CFF_Encoding (F : Font) return Builtin_Encoding is
    begin
-      if not Has_CFF (F) or else F.CFF.CID_Keyed then
+      if Is_Type1 (F) then
+         return (if F.T1.Standard then Standard_Encoding else Custom_Encoding);
+      elsif not Has_CFF (F) or else F.CFF.CID_Keyed then
          return No_Encoding;
       end if;
       case F.CFF.Encoding is
@@ -2781,6 +2829,9 @@ package body Textrender.Fonts is
       Glyph : out Natural) return Boolean is
    begin
       Glyph := 0;
+      if Is_Type1 (F) then
+         return Textrender.Fonts.Type1.Glyph_Of_Code (F, Code, Glyph);
+      end if;
       return Has_CFF (F) and then Textrender.Fonts.CFF.Glyph_Of_Code (F, Code, Glyph);
    end Glyph_Of_Code;
 
