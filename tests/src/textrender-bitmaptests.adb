@@ -279,6 +279,90 @@ package body Textrender.BitmapTests is
       return Result;
    end Bits;
 
+   --  An sbix-only font of one 40 ppem strike: glyph 1 a PNG (9 x 4), 2 a
+   --  JPEG (7 x 5, after an APP0 and a fill byte), 3 a little-endian TIFF with
+   --  SHORT sizes (6 x 3), 4 a big-endian TIFF with LONG sizes (300 x 2), 5 a
+   --  JPEG whose scan comes before any frame, 6 a TIFF of width 0. The
+   --  pictures are headers only: textrender reads sizes, never pixels.
+   function Sbix_Font return String is
+      Png  : constant String :=
+        U8 (137) & "PNG" & U8 (13) & U8 (10) & U8 (26) & U8 (10) & U32 (13) & "IHDR" & U32 (9) & U32 (4)
+        & U8 (8) & U8 (6) & U8 (0) & U8 (0) & U8 (0) & U32 (0);
+      Jpeg : constant String :=
+        U8 (16#FF#) & U8 (16#D8#) & U8 (16#FF#) & U8 (16#E0#) & U16 (16) & "JFIF" & U8 (0) & U16 (16#0101#)
+        & U8 (0) & U16 (1) & U16 (1) & U8 (0) & U8 (0) & U8 (16#FF#)
+        & U8 (16#FF#) & U8 (16#C0#) & U16 (11) & U8 (8) & U16 (5) & U16 (7) & U8 (1) & U8 (1) & U8 (16#11#)
+        & U8 (0) & U8 (16#FF#) & U8 (16#D9#);
+      Tiff_LE : constant String :=
+        "II" & U8 (42) & U8 (0) & U8 (8) & U8 (0) & U8 (0) & U8 (0) & U8 (2) & U8 (0)
+        & U8 (0) & U8 (1) & U8 (3) & U8 (0) & U8 (1) & U8 (0) & U8 (0) & U8 (0) & U8 (6) & U8 (0) & U8 (0) & U8 (0)
+        & U8 (1) & U8 (1) & U8 (3) & U8 (0) & U8 (1) & U8 (0) & U8 (0) & U8 (0) & U8 (3) & U8 (0) & U8 (0) & U8 (0)
+        & U32 (0);
+      Tiff_BE : constant String :=
+        "MM" & U16 (42) & U32 (8) & U16 (3)
+        & U16 (259) & U16 (3) & U32 (1) & U16 (1) & U16 (0)
+        & U16 (256) & U16 (4) & U32 (1) & U32 (300)
+        & U16 (257) & U16 (4) & U32 (1) & U32 (2) & U32 (0);
+      No_Frame : constant String :=
+        U8 (16#FF#) & U8 (16#D8#) & U8 (16#FF#) & U8 (16#DA#) & U16 (8) & U8 (1) & U8 (1) & U8 (0) & U8 (0)
+        & U8 (63) & U8 (0) & U8 (16#FF#) & U8 (16#D9#);
+      No_Width : constant String :=
+        "MM" & U16 (42) & U32 (8) & U16 (2)
+        & U16 (256) & U16 (3) & U32 (1) & U16 (0) & U16 (0)
+        & U16 (257) & U16 (3) & U32 (1) & U16 (2) & U16 (0) & U32 (0);
+      Records : constant String_List :=
+        [+(I16 (1) & I16 (-2) & "png " & Png), +(I16 (0) & I16 (0) & "jpg " & Jpeg),
+         +(I16 (0) & I16 (0) & "tiff" & Tiff_LE), +(I16 (0) & I16 (0) & "tiff" & Tiff_BE),
+         +(I16 (0) & I16 (0) & "jpg " & No_Frame), +(I16 (0) & I16 (0) & "tiff" & No_Width)];
+      Offsets : Unbounded_String;
+      Data    : Unbounded_String;
+      Next    : Natural := 4 + 4 * (Glyph_Count + 1);
+   begin
+      --  numGlyphs + 1 offsets: glyph 0 is empty, the last one ends glyph 6.
+      Append (Offsets, U32 (Next) & U32 (Next));
+      for R of Records loop
+         Append (Data, R);
+         Next := Next + Length (R);
+         Append (Offsets, U32 (Next));
+      end loop;
+      return Sfnt ([+"head", +Head_Table, +"hhea", +Hhea, +"maxp", +(U32 (16#0000_5000#) & U16 (Glyph_Count)),
+                    +"hmtx", +Hmtx, +"cmap", +Cmap,
+                    +"sbix", +(U16 (1) & U16 (1) & U32 (1) & U32 (12) & U16 (40) & U16 (72)) & Offsets & Data]);
+   end Sbix_Font;
+
+   procedure Test_Sbix_Formats (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      F : Font;
+
+      procedure Check (Glyph : Natural; Any : Boolean; Format : Colour_Image_Format; W, H : Natural;
+                       Label : String) is
+         B : constant Colour_Bitmap := Colour_Bitmap_For (F, Glyph, 40, Any_Format => Any);
+      begin
+         Assert (B.Format = Format, Label & ": format " & B.Format'Image);
+         if Format /= No_Colour_Image then
+            Assert (B.Width = W and then B.Height = H, Label & ": size" & B.Width'Image & B.Height'Image);
+            Assert (B.Source = Sbix_Source and then B.Ppem = 40 and then B.Data_Length > 0, Label & ": strike");
+         end if;
+      end Check;
+   begin
+      Assert (Loaded (Sbix_Font, F), "an sbix-only font loads");
+      Assert (Has_Colour_Bitmaps (F) and then Is_Bitmap_Only (F), "colour bitmaps, no outlines");
+      Check (1, False, Png_Colour_Image, 9, 4, "PNG by default");
+      Check (2, False, No_Colour_Image, 0, 0, "JPEG not offered by default");
+      Check (3, False, No_Colour_Image, 0, 0, "TIFF not offered by default");
+      Check (1, True, Png_Colour_Image, 9, 4, "PNG with Any_Format");
+      Check (2, True, Jpeg_Colour_Image, 7, 5, "JPEG frame size after APP0 and a fill byte");
+      Check (3, True, Tiff_Colour_Image, 6, 3, "little-endian TIFF, SHORT sizes");
+      Check (4, True, Tiff_Colour_Image, 300, 2, "big-endian TIFF, LONG sizes");
+      Check (5, True, No_Colour_Image, 0, 0, "JPEG with its scan before any frame");
+      Check (6, True, No_Colour_Image, 0, 0, "TIFF of width 0");
+      declare
+         B : constant Colour_Bitmap := Colour_Bitmap_For (F, 1, 40);
+      begin
+         Assert (B.Bearing_X = 1 and then B.Bearing_Y = -2, "the origin offsets");
+      end;
+   end Test_Sbix_Formats;
+
    procedure Test_Formats (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       F : Font;
@@ -388,6 +472,8 @@ package body Textrender.BitmapTests is
         (T, Test_Strike_Choice'Access, "strike choice among the strikes holding a glyph");
       AUnit.Test_Cases.Registration.Register_Routine
         (T, Test_Malformed'Access, "nested composites, truncated data, EBLC without EBDT");
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T, Test_Sbix_Formats'Access, "sbix PNG, JPEG and TIFF pictures and their sizes");
    end Register_Tests;
 
 end Textrender.BitmapTests;

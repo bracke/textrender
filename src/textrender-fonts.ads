@@ -85,9 +85,12 @@ package Textrender.Fonts is
    --  metrics come out and the caller supplies the decoder.
    --
    --  Both formats this reads store PNG: CBDT (Google, Noto Color Emoji) and
-   --  sbix (Apple Color Emoji). COLR/CPAL is not one of them -- that is layered
+   --  sbix (Apple Color Emoji). sbix also allows JPEG ("jpg ") and TIFF
+   --  ("tiff") pictures, which only a caller that asks for them (Any_Format of
+   --  Colour_Bitmap_For) is given, so that a caller decoding PNG alone is never
+   --  handed another format. COLR/CPAL is not one of them -- that is layered
    --  outlines rather than an image, and would go through the rasterizer.
-   type Colour_Image_Format is (No_Colour_Image, Png_Colour_Image);
+   type Colour_Image_Format is (No_Colour_Image, Png_Colour_Image, Jpeg_Colour_Image, Tiff_Colour_Image);
 
    --  Which table a colour bitmap came from, which says what its bearings
    --  mean (see Colour_Bitmap).
@@ -253,10 +256,15 @@ package Textrender.Fonts is
    --  Pixel_Size: the smallest strike at least that big, or the largest strike
    --  when every one of them is smaller. Format is No_Colour_Image when this
    --  glyph has no bitmap -- which is normal, since strike coverage is sparse.
+   --  Any_Format also offers sbix's JPEG and TIFF pictures; without it only PNG
+   --  is offered, as before. A picture's size is read from its header (PNG's
+   --  IHDR, the JPEG frame header, the first TIFF image directory); one whose
+   --  size cannot be read, or is not 1 .. 16_384 on each side, is not offered.
    function Colour_Bitmap_For
      (F           : Font;
       Glyph_Index : Natural;
-      Pixel_Size  : Positive)
+      Pixel_Size  : Positive;
+      Any_Format  : Boolean := False)
       return Colour_Bitmap;
 
    --  Coverage bitmaps

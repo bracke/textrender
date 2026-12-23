@@ -2269,13 +2269,140 @@ package body Textrender.Fonts is
       return Result;
    end Cbdt_Bitmap_For;
 
+   --  The frame size of a JPEG stream of Length bytes at Offset: the first
+   --  start-of-frame header (SOF0 .. SOF15 but DHT, JPG and DAC), found by
+   --  walking the marker segments from SOI. False when there is none before
+   --  the scan, or the stream ends first.
+   function Jpeg_Size
+     (F : Font; Offset, Length : Natural; Width, Height : out Natural) return Boolean
+   is
+      Last : constant Natural := Offset + Length;   --  one past the end
+      Pos  : Natural := Offset + 2;
+   begin
+      Width := 0;
+      Height := 0;
+      if Length < 4 or else Byte_At (F, Offset) /= 16#FF# or else Byte_At (F, Offset + 1) /= 16#D8# then
+         return False;
+      end if;
+      while Pos + 4 <= Last loop
+         if Byte_At (F, Pos) /= 16#FF# then
+            return False;
+         end if;
+         declare
+            Marker : constant Natural := Byte_At (F, Pos + 1);
+         begin
+            if Marker = 16#FF# then
+               Pos := Pos + 1;   --  a fill byte
+            elsif Marker = 16#01# or else Marker in 16#D0# .. 16#D7# then
+               Pos := Pos + 2;   --  no length
+            elsif Marker in 16#D8# | 16#D9# | 16#DA# then
+               return False;     --  a second SOI, EOI or the scan before any frame
+            else
+               declare
+                  Segment : constant Natural := U16 (F, Pos + 2);
+               begin
+                  if Segment < 2 or else Pos + 2 + Segment > Last then
+                     return False;
+                  end if;
+                  if Marker in 16#C0# .. 16#CF# and then Marker not in 16#C4# | 16#C8# | 16#CC# then
+                     if Segment < 8 then
+                        return False;
+                     end if;
+                     Height := U16 (F, Pos + 5);
+                     Width := U16 (F, Pos + 7);
+                     return True;
+                  end if;
+                  Pos := Pos + 2 + Segment;
+               end;
+            end if;
+         end;
+      end loop;
+      return False;
+   end Jpeg_Size;
+
+   --  The size of the first image of a TIFF file of Length bytes at Offset:
+   --  the ImageWidth (256) and ImageLength (257) entries of its first image
+   --  file directory, SHORT or LONG, in the file's byte order.
+   function Tiff_Size
+     (F : Font; Offset, Length : Natural; Width, Height : out Natural) return Boolean
+   is
+      Little : Boolean;
+
+      function Get16 (At_Offset : Natural) return Natural is
+        (if Little then Byte_At (F, Offset + At_Offset) + 256 * Byte_At (F, Offset + At_Offset + 1)
+         else 256 * Byte_At (F, Offset + At_Offset) + Byte_At (F, Offset + At_Offset + 1));
+
+      function Get32 (At_Offset : Natural) return Long_Long_Integer is
+        (if Little then Long_Long_Integer (Get16 (At_Offset)) + 65_536 * Long_Long_Integer (Get16 (At_Offset + 2))
+         else 65_536 * Long_Long_Integer (Get16 (At_Offset)) + Long_Long_Integer (Get16 (At_Offset + 2)));
+
+      Directory : Long_Long_Integer;
+      Count     : Natural;
+   begin
+      Width := 0;
+      Height := 0;
+      if Length < 8 then
+         return False;
+      end if;
+      if Byte_At (F, Offset) = Character'Pos ('I') and then Byte_At (F, Offset + 1) = Character'Pos ('I') then
+         Little := True;
+      elsif Byte_At (F, Offset) = Character'Pos ('M') and then Byte_At (F, Offset + 1) = Character'Pos ('M') then
+         Little := False;
+      else
+         return False;
+      end if;
+      if Get16 (2) /= 42 then
+         return False;   --  BigTIFF (43) and anything else
+      end if;
+      Directory := Get32 (4);
+      if Directory < 8 or else Directory + 2 > Long_Long_Integer (Length) then
+         return False;
+      end if;
+      Count := Get16 (Natural (Directory));
+      if Directory + 2 + 12 * Long_Long_Integer (Count) > Long_Long_Integer (Length) then
+         return False;
+      end if;
+      for E in 0 .. Count - 1 loop
+         declare
+            Entry_At : constant Natural := Natural (Directory) + 2 + 12 * E;
+            Tag      : constant Natural := Get16 (Entry_At);
+            Kind     : constant Natural := Get16 (Entry_At + 2);
+            Value    : Long_Long_Integer;
+         begin
+            if Tag in 256 | 257 then
+               if Get32 (Entry_At + 4) /= 1 then
+                  return False;
+               end if;
+               if Kind = 3 then
+                  Value := Long_Long_Integer (Get16 (Entry_At + 8));
+               elsif Kind = 4 then
+                  Value := Get32 (Entry_At + 8);
+               else
+                  return False;
+               end if;
+               if Value > 16_384 then
+                  return False;
+               end if;
+               if Tag = 256 then
+                  Width := Natural (Value);
+               else
+                  Height := Natural (Value);
+               end if;
+            end if;
+         end;
+      end loop;
+      return Width > 0 and then Height > 0;
+   end Tiff_Size;
+
    --  sbix: strikes of per-glyph images, each prefixed by its origin offset and
-   --  a four-character type tag. Only "png " is read; Apple also allows "jpg "
-   --  and "tiff", which no emoji font uses.
+   --  a four-character type tag. "png " is read, and with Any_Format "jpg "
+   --  and "tiff", the other two Apple allows (no emoji font is known to use
+   --  them). Masks ("mask") and duplicates ("dupe") are not read.
    function Sbix_Bitmap_For
      (F           : Font;
       Glyph_Index : Natural;
-      Pixel_Size  : Positive)
+      Pixel_Size  : Positive;
+      Any_Format  : Boolean)
       return Colour_Bitmap
    is
       Result      : Colour_Bitmap;
@@ -2284,6 +2411,7 @@ package body Textrender.Fonts is
       Best_Offset : Natural := 0;
       Best_Ppem   : Natural := 0;
       Found       : Boolean := False;
+      Kind        : Colour_Image_Format := No_Colour_Image;
    begin
       if not Has_Bytes (F, Sbix, 8) then
          return Result;
@@ -2351,13 +2479,21 @@ package body Textrender.Fonts is
             end if;
 
             --  graphicType is the 4 bytes after the two origin offsets.
-            if Byte_At (F, Record_Off + 4) /= Character'Pos ('p')
-              or else Byte_At (F, Record_Off + 5) /= Character'Pos ('n')
-              or else Byte_At (F, Record_Off + 6) /= Character'Pos ('g')
-              or else Byte_At (F, Record_Off + 7) /= Character'Pos (' ')
-            then
-               return Result;
-            end if;
+            declare
+               Tag : constant String :=
+                 [Character'Val (Byte_At (F, Record_Off + 4)), Character'Val (Byte_At (F, Record_Off + 5)),
+                  Character'Val (Byte_At (F, Record_Off + 6)), Character'Val (Byte_At (F, Record_Off + 7))];
+            begin
+               if Tag = "png " then
+                  Kind := Png_Colour_Image;
+               elsif Any_Format and then Tag = "jpg " then
+                  Kind := Jpeg_Colour_Image;
+               elsif Any_Format and then Tag = "tiff" then
+                  Kind := Tiff_Colour_Image;
+               else
+                  return Result;
+               end if;
+            end;
 
             Result.Source := Sbix_Source;
             Result.Bearing_X := I16 (F, Record_Off);
@@ -2373,7 +2509,27 @@ package body Textrender.Fonts is
                --  big-endian words at fixed offsets 16 and 20. That is reading a
                --  header, not decoding an image, which this crate leaves to its
                --  caller.
-               if Result.Data_Length >= 24
+               if Kind = Jpeg_Colour_Image then
+                  declare
+                     W, H : Natural;
+                  begin
+                     if Jpeg_Size (F, Result.Data_Offset, Result.Data_Length, W, H)
+                       and then W in 1 .. 16_384 and then H in 1 .. 16_384
+                     then
+                        Result.Width := W;
+                        Result.Height := H;
+                     end if;
+                  end;
+               elsif Kind = Tiff_Colour_Image then
+                  declare
+                     W, H : Natural;
+                  begin
+                     if Tiff_Size (F, Result.Data_Offset, Result.Data_Length, W, H) then
+                        Result.Width := W;
+                        Result.Height := H;
+                     end if;
+                  end;
+               elsif Result.Data_Length >= 24
                  and then Has_Bytes (F, Result.Data_Offset, 24)
                then
                   declare
@@ -2391,7 +2547,7 @@ package body Textrender.Fonts is
                --  A picture whose size could not be established is no use to a
                --  caller that has to allocate for it, so it is not offered.
                if Result.Width > 0 and then Result.Height > 0 then
-                  Result.Format := Png_Colour_Image;
+                  Result.Format := Kind;
                   Result.Ppem := Positive'Max (1, Best_Ppem);
                   Result.Advance := Result.Width;
                end if;
@@ -2405,7 +2561,8 @@ package body Textrender.Fonts is
    function Colour_Bitmap_For
      (F           : Font;
       Glyph_Index : Natural;
-      Pixel_Size  : Positive)
+      Pixel_Size  : Positive;
+      Any_Format  : Boolean := False)
       return Colour_Bitmap
    is
       Result : Colour_Bitmap;
@@ -2419,7 +2576,7 @@ package body Textrender.Fonts is
       end if;
 
       if F.Sbix_Table.Found then
-         return Sbix_Bitmap_For (F, Glyph_Index, Pixel_Size);
+         return Sbix_Bitmap_For (F, Glyph_Index, Pixel_Size, Any_Format);
       end if;
 
       return Result;
