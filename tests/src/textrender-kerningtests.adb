@@ -469,6 +469,62 @@ package body Textrender.KerningTests is
       Assert (Sink >= 0, "truncated mark tables read without exceptions");
    end Test_Marks;
 
+   --  A cursive attachment subtable: A exits at (10, 20), B enters at
+   --  (300, 40) and has no exit, C has neither. Flag is the lookup's flag.
+   function Cursive_GPOS (Flag : Natural) return String is
+      Cover : constant String := Coverage ([A, B, C]);
+      Sub : constant String := U16 (1) & U16 (18) & U16 (3)
+        & U16 (0) & U16 (28) & U16 (34) & U16 (0) & U16 (0) & U16 (0)
+        & Cover & U16 (1) & I16 (10) & I16 (20) & U16 (1) & I16 (300) & I16 (40);
+      Lookups : constant String := Offset_List ([+(U16 (3) & U16 (Flag) & U16 (1) & U16 (8) & Sub)]);
+      Features : constant String := Tagged_List ("curs", [+(U16 (0) & Index_List ([0]))]);
+      Scripts  : constant String := Tagged_List ("DFLT", [+Script ([0])]);
+   begin
+      return U16 (1) & U16 (0) & U16 (10) & U16 (10 + Scripts'Length) & U16 (10 + Scripts'Length + Features'Length)
+        & Scripts & Features & Lookups;
+   end Cursive_GPOS;
+
+   procedure Test_Cursive (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      F : Font;
+      Found, Backward : Boolean;
+      EX, EY, NX, NY : Integer;
+      Sink : Integer := 0;
+   begin
+      Assert (Loaded (Sfnt (Base_Tables & [+"GPOS", +Cursive_GPOS (0)]), F), "cursive font loads");
+      Cursive (F, A, B, Found, EX, EY, NX, NY, Backward);
+      Assert (Found and then EX = 10 and then EY = 20 and then NX = 300 and then NY = 40 and then not Backward,
+              "A exits into B");
+      Cursive (F, B, A, Found, EX, EY, NX, NY, Backward);
+      Assert (not Found and then EX = 0 and then NX = 0, "B has no exit");
+      Cursive (F, A, C, Found, EX, EY, NX, NY, Backward);
+      Assert (not Found, "C has no entry");
+      Cursive (F, A, 9, Found, EX, EY, NX, NY, Backward);
+      Assert (not Found, "an uncovered glyph");
+      Assert (not Has_Mark_Attachment (F), "cursive attachment is no mark attachment");
+      Reset (F);
+      Assert (Loaded (Sfnt (Base_Tables & [+"GPOS", +Cursive_GPOS (1)]), F), "right-to-left cursive font loads");
+      Cursive (F, A, B, Found, EX, EY, NX, NY, Backward);
+      Assert (Found and then Backward, "the RightToLeft flag");
+      Reset (F);
+      declare
+         Table : constant String := Cursive_GPOS (1);
+      begin
+         for Cut in 0 .. Table'Length loop
+            if Loaded (Sfnt (Base_Tables & [+"GPOS", +Table (Table'First .. Table'First + Cut - 1)]), F) then
+               for L in 0 .. 9 loop
+                  for M in 0 .. 9 loop
+                     Cursive (F, L, M, Found, EX, EY, NX, NY, Backward);
+                     Sink := Sink + abs EX mod 7 + abs NY mod 7;
+                  end loop;
+               end loop;
+            end if;
+            Reset (F);
+         end loop;
+      end;
+      Assert (Sink >= 0, "every truncation reads safely");
+   end Test_Cursive;
+
    --  A kerned proportional face each host has: DejaVu Sans on Linux, Arial
    --  on macOS and Windows. Both kern A V closer.
    Real_Font_Candidates : constant array (Positive range <>) of access constant String :=
@@ -547,6 +603,8 @@ package body Textrender.KerningTests is
         (T, Test_Renderer'Access, "renderer kerning in pixels for a real font");
       AUnit.Test_Cases.Registration.Register_Routine
         (T, Test_Marks'Access, "GPOS mark to base, ligature and mark, feature selection, truncation");
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T, Test_Cursive'Access, "GPOS cursive entry and exit anchors, the RightToLeft flag, truncation");
    end Register_Tests;
 
 end Textrender.KerningTests;

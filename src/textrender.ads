@@ -436,6 +436,20 @@ package Textrender is
       Font_Index  : Natural := 0;
       Component   : Natural := Natural'Last);
 
+   --  How two glyph indices of one font of R's chain join in a cursive
+   --  script, in pixels at R's pixel size, y up: Exit_Glyph's exit anchor
+   --  and Entry_Glyph's entry anchor (see Textrender.Fonts.Cursive). Found is
+   --  False, and the rest 0, when that font does not join them.
+   procedure Cursive
+     (R                : Renderer;
+      Exit_Glyph       : Natural;
+      Entry_Glyph      : Natural;
+      Found            : out Boolean;
+      Exit_X, Exit_Y   : out Float;
+      Entry_X, Entry_Y : out Float;
+      Right_To_Left    : out Boolean;
+      Font_Index       : Natural := 0);
+
    --  Rasterize and cache every codepoint in the inclusive range First .. Last.
    --
    --  This is intended for warming common ranges (for example ASCII) at startup

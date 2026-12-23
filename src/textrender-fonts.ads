@@ -482,6 +482,28 @@ package Textrender.Fonts is
       DX, DY    : out Integer;
       Component : Natural := Natural'Last);
 
+   --  Cursive attachment
+   --  ------------------
+   --  How two glyphs of a cursive script join, from the GPOS 'curs' feature
+   --  of every script's default language system: format 1 subtables, also
+   --  behind Extension lookups, anchor formats 1 to 3 for their coordinates.
+   --  GDEF classes and lookup flags other than RightToLeft are not read.
+
+   --  The exit anchor of Exit_Glyph and the entry anchor of Entry_Glyph, the
+   --  glyph after it in logical order, in font units, from the first
+   --  subtable that has both. Right_To_Left is the lookup's flag: when set
+   --  the first glyph moves to meet the second, else the second the first.
+   --
+   --  @param Found Whether F joins the two; the rest is 0 or False when not.
+   procedure Cursive
+     (F                : Font;
+      Exit_Glyph       : Natural;
+      Entry_Glyph      : Natural;
+      Found            : out Boolean;
+      Exit_X, Exit_Y   : out Integer;
+      Entry_X, Entry_Y : out Integer;
+      Right_To_Left    : out Boolean);
+
    --  Where one of the face's tables starts in the font's bytes, for a caller
    --  reading a table this crate does not (GSUB, GPOS, GDEF, kern, name...)
    --  through Byte_At, U16 and I16 after Has_Bytes. A table whose directory
@@ -838,6 +860,15 @@ private
    end record;
    type Mark_Subtable_Array is array (1 .. Max_Mark_Subtables) of Mark_Subtable;
 
+   --  A GPOS cursive attachment subtable (format 1) the 'curs' feature
+   --  selects, and whether its lookup has the RightToLeft flag.
+   Max_Cursive_Subtables : constant := 32;
+   type Cursive_Subtable is record
+      Offset        : Natural := 0;
+      Right_To_Left : Boolean := False;
+   end record;
+   type Cursive_Subtable_Array is array (1 .. Max_Cursive_Subtables) of Cursive_Subtable;
+
    --  A CFF INDEX: its count, offset size, where its offsets start and where
    --  its data starts (one byte before the first item, as offsets count
    --  from 1).
@@ -962,6 +993,8 @@ private
       --  Mark attachment, found when the font loads.
       Mark_Subtables : Mark_Subtable_Array;
       Mark_Count     : Natural := 0;
+      Cursive_Subtables : Cursive_Subtable_Array;
+      Cursive_Count     : Natural := 0;
    end record;
 
    --  Reads that answer 0 beyond the end of the font rather than raise, for

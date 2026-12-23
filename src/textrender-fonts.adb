@@ -206,6 +206,28 @@ package body Textrender.Fonts is
 
    function Has_Mark_Attachment (F : Font) return Boolean is (F.Is_Loaded and then F.Mark_Count > 0);
 
+   procedure Cursive
+     (F                : Font;
+      Exit_Glyph       : Natural;
+      Entry_Glyph      : Natural;
+      Found            : out Boolean;
+      Exit_X, Exit_Y   : out Integer;
+      Entry_X, Entry_Y : out Integer;
+      Right_To_Left    : out Boolean) is
+   begin
+      if F.Is_Loaded then
+         Mark_Attachment.Cursive (F, Exit_Glyph, Entry_Glyph, Found, Exit_X, Exit_Y, Entry_X, Entry_Y,
+                                  Right_To_Left);
+      else
+         Found := False;
+         Exit_X := 0;
+         Exit_Y := 0;
+         Entry_X := 0;
+         Entry_Y := 0;
+         Right_To_Left := False;
+      end if;
+   end Cursive;
+
    procedure Mark_Offset
      (F         : Font;
       Base      : Natural;

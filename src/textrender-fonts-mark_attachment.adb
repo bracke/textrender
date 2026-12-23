@@ -23,22 +23,93 @@ package body Textrender.Fonts.Mark_Attachment is
       For_Each_Subtable (F, GPOS, Lookup_Index, Add'Access);
    end Add_Lookup;
 
+   procedure Add_Cursive (F : in out Font; GPOS, Lookup_Index : Natural) is
+      List : constant Natural := GPOS + Safe_U16 (F, GPOS + 8);
+      Flag : constant Natural :=
+        (if Lookup_Index < Safe_U16 (F, List) then Safe_U16 (F, List + Safe_U16 (F, List + 2 + 2 * Lookup_Index) + 2)
+         else 0);
+      procedure Add (Offset, Kind : Natural) is
+      begin
+         if Kind = 3 and then Safe_U16 (F, Offset) = 1 and then F.Cursive_Count < Max_Cursive_Subtables
+           and then (for all I in 1 .. F.Cursive_Count => F.Cursive_Subtables (I).Offset /= Offset)
+         then
+            F.Cursive_Count := F.Cursive_Count + 1;
+            F.Cursive_Subtables (F.Cursive_Count) := (Offset => Offset, Right_To_Left => Flag mod 2 = 1);
+         end if;
+      end Add;
+   begin
+      For_Each_Subtable (F, GPOS, Lookup_Index, Add'Access);
+   end Add_Cursive;
+
    procedure Index (F : in out Font) is
       GPOS : constant Natural := Table_Offset (F, "GPOS");
       procedure Visit (Lookup_Index : Natural) is
       begin
          Add_Lookup (F, GPOS, Lookup_Index);
       end Visit;
+      procedure Visit_Cursive (Lookup_Index : Natural) is
+      begin
+         Add_Cursive (F, GPOS, Lookup_Index);
+      end Visit_Cursive;
    begin
       F.Mark_Count := 0;
+      F.Cursive_Count := 0;
       if GPOS /= 0 and then Safe_U16 (F, GPOS) = 1 then
          For_Each_Lookup (F, GPOS, "mark", Visit'Access);
          For_Each_Lookup (F, GPOS, "mkmk", Visit'Access);
          --  Indic fonts attach marks above and below the base through these.
          For_Each_Lookup (F, GPOS, "abvm", Visit'Access);
          For_Each_Lookup (F, GPOS, "blwm", Visit'Access);
+         For_Each_Lookup (F, GPOS, "curs", Visit_Cursive'Access);
       end if;
    end Index;
+
+   procedure Cursive
+     (F                : Font;
+      Exit_Glyph       : Natural;
+      Entry_Glyph      : Natural;
+      Found            : out Boolean;
+      Exit_X, Exit_Y   : out Integer;
+      Entry_X, Entry_Y : out Integer;
+      Right_To_Left    : out Boolean)
+   is
+   begin
+      Found := False;
+      Exit_X := 0;
+      Exit_Y := 0;
+      Entry_X := 0;
+      Entry_Y := 0;
+      Right_To_Left := False;
+      for I in 1 .. F.Cursive_Count loop
+         declare
+            Table : constant Natural := F.Cursive_Subtables (I).Offset;
+            Cover : constant Natural := Table + Safe_U16 (F, Table + 2);
+            Count : constant Natural := Safe_U16 (F, Table + 4);
+            Out_Index : constant Integer := Coverage_Index (F, Cover, Exit_Glyph);
+            In_Index : constant Integer := Coverage_Index (F, Cover, Entry_Glyph);
+         begin
+            if Out_Index in 0 .. Count - 1 and then In_Index in 0 .. Count - 1 then
+               declare
+                  Exit_Anchor : constant Natural := Safe_U16 (F, Table + 6 + 4 * Out_Index + 2);
+                  Entry_Anchor : constant Natural := Safe_U16 (F, Table + 6 + 4 * In_Index);
+               begin
+                  if Exit_Anchor /= 0 and then Entry_Anchor /= 0
+                    and then Safe_U16 (F, Table + Exit_Anchor) in 1 .. 3
+                    and then Safe_U16 (F, Table + Entry_Anchor) in 1 .. 3
+                  then
+                     Exit_X := Safe_I16 (F, Table + Exit_Anchor + 2);
+                     Exit_Y := Safe_I16 (F, Table + Exit_Anchor + 4);
+                     Entry_X := Safe_I16 (F, Table + Entry_Anchor + 2);
+                     Entry_Y := Safe_I16 (F, Table + Entry_Anchor + 4);
+                     Right_To_Left := F.Cursive_Subtables (I).Right_To_Left;
+                     Found := True;
+                     return;
+                  end if;
+               end;
+            end if;
+         end;
+      end loop;
+   end Cursive;
 
    procedure Offset
      (F         : Font;

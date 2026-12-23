@@ -465,6 +465,41 @@ package body Textrender is
       end if;
    end Mark_Offset;
 
+   procedure Cursive
+     (R                : Renderer;
+      Exit_Glyph       : Natural;
+      Entry_Glyph      : Natural;
+      Found            : out Boolean;
+      Exit_X, Exit_Y   : out Float;
+      Entry_X, Entry_Y : out Float;
+      Right_To_Left    : out Boolean;
+      Font_Index       : Natural := 0)
+   is
+      procedure Read (F : Textrender.Fonts.Font) is
+         A, B, C, D : Integer;
+         Scale : constant Float :=
+           Float (R.State.Pixel_Size) / Float (Natural'Max (1, Textrender.Fonts.Units_Per_Em (F)));
+      begin
+         Textrender.Fonts.Cursive (F, Exit_Glyph, Entry_Glyph, Found, A, B, C, D, Right_To_Left);
+         Exit_X := Float (A) * Scale;
+         Exit_Y := Float (B) * Scale;
+         Entry_X := Float (C) * Scale;
+         Entry_Y := Float (D) * Scale;
+      end Read;
+   begin
+      Found := False;
+      Exit_X := 0.0;
+      Exit_Y := 0.0;
+      Entry_X := 0.0;
+      Entry_Y := 0.0;
+      Right_To_Left := False;
+      if Font_Index = 0 then
+         Read (R.State.Font);
+      elsif Font_Index <= Natural (R.State.Fallbacks.Length) then
+         Read (R.State.Fallbacks.Constant_Reference (Font_Index));
+      end if;
+   end Cursive;
+
    function Kerning (R : Renderer; Left, Right : Codepoint) return Float is
       Source : constant Natural := Font_Index_For (R, Left);
       Left_Index, Right_Index : Natural;

@@ -20,6 +20,15 @@ private package Textrender.Fonts.Mark_Attachment is
    --
    --  @param Base The glyph attached to: a base, a ligature or a mark.
    --  @param Component Which ligature component, from 0; past the last means the last.
+   procedure Cursive
+     (F                : Font;
+      Exit_Glyph       : Natural;
+      Entry_Glyph      : Natural;
+      Found            : out Boolean;
+      Exit_X, Exit_Y   : out Integer;
+      Entry_X, Entry_Y : out Integer;
+      Right_To_Left    : out Boolean);
+
    procedure Offset
      (F         : Font;
       Base      : Natural;
