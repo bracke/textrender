@@ -81,7 +81,11 @@ package body Textrender.Fonts.Vertical_Forms is
       Value    : Natural;
    begin
       Result := Glyph;
-      if not In_Table (F, Coverage, 4) then
+      --  The whole coverage table: its records are 2 (format 1) or 6 (format 2) bytes.
+      if not In_Table (F, Coverage, 4)
+        or else not In_Table
+          (F, Coverage, 4 + (if Safe_U16 (F, Coverage) = 1 then 2 else 6) * Safe_U16 (F, Coverage + 2))
+      then
          return False;
       end if;
       Covered := Coverage_Index (F, Coverage, Glyph);
