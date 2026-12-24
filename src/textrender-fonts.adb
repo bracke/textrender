@@ -3200,13 +3200,14 @@ package body Textrender.Fonts is
 
    --  Copies Data into a fresh buffer of F.
    procedure Copy_In (F : in out Font; Data : Ada.Streams.Stream_Element_Array) is
-      use type Ada.Streams.Stream_Element_Offset;
       Size : constant Natural := Natural (Data'Length);
+      pragma Compile_Time_Error
+        (Ada.Streams.Stream_Element'Size /= Interfaces.Unsigned_8'Size, "a stream element is not a byte");
+      --  The bytes are copied as one block: a stream element and an Unsigned_8 have the same representation.
+      View : constant Font_Buffer (1 .. Size) with Import, Address => Data'Address;
    begin
       F.Data := new Font_Buffer (1 .. Size);
-      for I in 1 .. Size loop
-         F.Data (I) := Interfaces.Unsigned_8 (Data (Data'First + Ada.Streams.Stream_Element_Offset (I - 1)));
-      end loop;
+      F.Data.all := View;
    end Copy_In;
 
    function Load_From_Memory
