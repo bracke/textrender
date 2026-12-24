@@ -87,40 +87,73 @@ package body Textrender.Fonts.Layout_Tables is
    end Class_Of;
 
    procedure For_Each_Lookup
-     (F       : Font;
-      GPOS    : Natural;
-      Feature : String;
-      Visit   : not null access procedure (Lookup_Index : Natural);
-      Script  : String := "")
+     (F        : Font;
+      GPOS     : Natural;
+      Feature  : String;
+      Visit    : not null access procedure (Lookup_Index : Natural);
+      Script   : String := "";
+      Language : String := "")
    is
       Scripts  : constant Natural := GPOS + Safe_U16 (F, GPOS + 4);
       Features : constant Natural := GPOS + Safe_U16 (F, GPOS + 6);
       Feature_Count : constant Natural := Safe_U16 (F, Features);
+
+      --  The lookups of feature Feature_Index when it is a Feature feature.
+      procedure Visit_Feature (Feature_Index : Natural) is
+         Feature_Record : constant Natural := Features + 2 + 6 * Feature_Index;
+      begin
+         if Feature_Index < Feature_Count and then Tag_Is (F, Feature_Record, Feature) then
+            declare
+               Table   : constant Natural := Features + Safe_U16 (F, Feature_Record + 4);
+               Lookups : constant Natural := Natural'Min (Safe_U16 (F, Table + 2), Max_Records);
+            begin
+               for L in 0 .. Lookups - 1 loop
+                  Visit (Safe_U16 (F, Table + 4 + 2 * L));
+               end loop;
+            end;
+         end if;
+      end Visit_Feature;
+
+      --  The language system at offset System: lookupOrder, the required
+      --  feature (16#FFFF#: none), the feature count and indices. One whose
+      --  header runs past the font names nothing (not a required feature 0).
+      procedure Visit_System (System : Natural) is
+         Required : constant Natural := Safe_U16 (F, System + 2);
+      begin
+         if not Has_Bytes (F, System, 6) then
+            return;
+         elsif Required /= 16#FFFF# then
+            Visit_Feature (Required);
+         end if;
+         for J in 0 .. Natural'Min (Safe_U16 (F, System + 4), Max_Records) - 1 loop
+            Visit_Feature (Safe_U16 (F, System + 6 + 2 * J));
+         end loop;
+      end Visit_System;
    begin
       for I in 0 .. Natural'Min (Safe_U16 (F, Scripts), Max_Records) - 1 loop
          declare
             Script_Table : constant Natural := Scripts + Safe_U16 (F, Scripts + 2 + 6 * I + 4);
             Default      : constant Natural := Safe_U16 (F, Script_Table);
-            System       : constant Natural := Script_Table + Default;
          begin
-            if Default /= 0 and then (Script = "" or else Tag_Is (F, Scripts + 2 + 6 * I, Script)) then
-               for J in 0 .. Natural'Min (Safe_U16 (F, System + 4), Max_Records) - 1 loop
-                  declare
-                     Feature_Index  : constant Natural := Safe_U16 (F, System + 6 + 2 * J);
-                     Feature_Record : constant Natural := Features + 2 + 6 * Feature_Index;
-                  begin
-                     if Feature_Index < Feature_Count and then Tag_Is (F, Feature_Record, Feature) then
-                        declare
-                           Table   : constant Natural := Features + Safe_U16 (F, Feature_Record + 4);
-                           Lookups : constant Natural := Natural'Min (Safe_U16 (F, Table + 2), Max_Records);
-                        begin
-                           for L in 0 .. Lookups - 1 loop
-                              Visit (Safe_U16 (F, Table + 4 + 2 * L));
-                           end loop;
-                        end;
-                     end if;
-                  end;
-               end loop;
+            if Script = "" or else Tag_Is (F, Scripts + 2 + 6 * I, Script) then
+               if Language = "" then
+                  if Default /= 0 then
+                     Visit_System (Script_Table + Default);
+                  end if;
+               else
+                  --  The language system records: tag and offset, 6 bytes each.
+                  for K in 0 .. Natural'Min (Safe_U16 (F, Script_Table + 2), Max_Records) - 1 loop
+                     declare
+                        Item   : constant Natural := Script_Table + 4 + 6 * K;
+                        System : constant Natural := Safe_U16 (F, Item + 4);
+                     begin
+                        if System /= 0 and then Tag_Is (F, Item, Language) then
+                           Visit_System (Script_Table + System);
+                           exit;
+                        end if;
+                     end;
+                  end loop;
+               end if;
             end if;
          end;
       end loop;

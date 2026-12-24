@@ -11,30 +11,30 @@ package body Textrender.Fonts.Vertical_Forms is
 
    --  Record the single substitution subtables of one lookup, once, keeping
    --  the records sorted by lookup index.
-   procedure Add_Lookup (F : in out Font; GSUB, Lookup_Index : Natural) is
+   procedure Add_Lookup (F : Font; Into : in out Vertical_Index; GSUB, Lookup_Index : Natural) is
       procedure Add (Offset, Kind : Natural) is
          Format : constant Natural := Safe_U16 (F, Offset);
       begin
          if Kind = 1 and then Format in 1 | 2 and then In_Table (F, Offset, 6)
-           and then F.Vertical_Count < Max_Vertical_Subtables
+           and then Into.Count < Max_Vertical_Subtables
          then
             declare
-               Position : Positive := F.Vertical_Count + 1;
+               Position : Positive := Into.Count + 1;
             begin
                --  After every record of a lower or the same lookup: a
                --  lookup's subtables keep their order.
-               while Position > 1 and then F.Vertical_Subtables (Position - 1).Lookup > Lookup_Index loop
-                  F.Vertical_Subtables (Position) := F.Vertical_Subtables (Position - 1);
+               while Position > 1 and then Into.Subtables (Position - 1).Lookup > Lookup_Index loop
+                  Into.Subtables (Position) := Into.Subtables (Position - 1);
                   Position := Position - 1;
                end loop;
-               F.Vertical_Subtables (Position) := (Lookup => Lookup_Index, Offset => Offset);
-               F.Vertical_Count := F.Vertical_Count + 1;
+               Into.Subtables (Position) := (Lookup => Lookup_Index, Offset => Offset);
+               Into.Count := Into.Count + 1;
             end;
          end if;
       end Add;
    begin
-      for I in 1 .. F.Vertical_Count loop
-         if F.Vertical_Subtables (I).Lookup = Lookup_Index then
+      for I in 1 .. Into.Count loop
+         if Into.Subtables (I).Lookup = Lookup_Index then
             return;
          end if;
       end loop;
@@ -47,29 +47,48 @@ package body Textrender.Fonts.Vertical_Forms is
    --  rotation of proportional glyphs, so a font with it wants it used.
    Features : constant Tag_List := ["vrt2", "vert"];
 
-   procedure Index (F : in out Font) is
+   procedure Find_Table (F : in out Font) is
       GSUB : constant Natural := Table_Offset (F, "GSUB");
    begin
-      F.Vertical_Count := 0;
       F.Gsub_Table := (others => <>);
-      if GSUB = 0 or else Safe_U16 (F, GSUB) /= 1 then
-         return;
+      if GSUB /= 0 and then Safe_U16 (F, GSUB) = 1 then
+         F.Gsub_Table := (Found => True, Offset => GSUB, Length => Table_Length (F, "GSUB"));
       end if;
-      F.Gsub_Table := (Found => True, Offset => GSUB, Length => Table_Length (F, "GSUB"));
-      declare
-         procedure Visit (Lookup_Index : Natural) is
-         begin
-            Add_Lookup (F, GSUB, Lookup_Index);
-         end Visit;
+   end Find_Table;
+
+   procedure Index (F : Font; Language : Language_Tag; Into : out Vertical_Index) is
+      GSUB : constant Natural := F.Gsub_Table.Offset;
+
+      procedure Visit (Lookup_Index : Natural) is
+      begin
+         Add_Lookup (F, Into, GSUB, Lookup_Index);
+      end Visit;
+
+      --  The first feature of Features some of the language systems of
+      --  Language_Name ("" for the default ones) name: the DFLT script's,
+      --  else every script's.
+      procedure Read (Language_Name : String) is
       begin
          for Feature of Features loop
-            Layout_Tables.For_Each_Lookup (F, GSUB, Feature, Visit'Access, Script => "DFLT");
-            if F.Vertical_Count = 0 then
-               Layout_Tables.For_Each_Lookup (F, GSUB, Feature, Visit'Access);
+            Layout_Tables.For_Each_Lookup (F, GSUB, Feature, Visit'Access, Script => "DFLT",
+                                           Language => Language_Name);
+            if Into.Count = 0 then
+               Layout_Tables.For_Each_Lookup (F, GSUB, Feature, Visit'Access, Language => Language_Name);
             end if;
-            exit when F.Vertical_Count > 0;
+            exit when Into.Count > 0;
          end loop;
-      end;
+      end Read;
+   begin
+      Into := (others => <>);
+      if not F.Gsub_Table.Found then
+         return;
+      end if;
+      if Language /= Default_Language then
+         Read (Language);
+      end if;
+      if Into.Count = 0 then
+         Read ("");
+      end if;
    end Index;
 
    --  Apply one single substitution subtable. True when it covers Glyph and
@@ -108,17 +127,17 @@ package body Textrender.Fonts.Vertical_Forms is
       return True;
    end Apply;
 
-   function Substitute (F : Font; Glyph : Natural) return Natural is
+   function Substitute (F : Font; Forms : Vertical_Index; Glyph : Natural) return Natural is
       Current : Natural := Glyph;
       Done    : Boolean := False;
       Next    : Natural;
    begin
-      for I in 1 .. F.Vertical_Count loop
-         if I > 1 and then F.Vertical_Subtables (I).Lookup /= F.Vertical_Subtables (I - 1).Lookup then
+      for I in 1 .. Forms.Count loop
+         if I > 1 and then Forms.Subtables (I).Lookup /= Forms.Subtables (I - 1).Lookup then
             Done := False;
          end if;
          --  Within a lookup the first subtable that covers the glyph decides.
-         if not Done and then Apply (F, F.Vertical_Subtables (I).Offset, Current, Next) then
+         if not Done and then Apply (F, Forms.Subtables (I).Offset, Current, Next) then
             Current := Next;
             Done := True;
          end if;

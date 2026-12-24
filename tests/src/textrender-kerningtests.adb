@@ -613,7 +613,7 @@ package body Textrender.KerningTests is
       Reset (F);
       Assert (Loaded (With_GSUB (Vertical_GSUB (Vert_Liga, Tagged_List ("hani", [+Language_Only ([0, 2])]))), F),
               "JAN font loads");
-      Assert (not Has_Vertical_Forms (F), "a language system other than the default is not read");
+      Assert (not Has_Vertical_Forms (F), "a language system other than the default is not read by default");
       Expect_Vertical (F, [0, A, B, C, D, E_Glyph], "JAN only");
       Reset (F);
 
@@ -662,6 +662,168 @@ package body Textrender.KerningTests is
       Assert (Vertical_Glyph (F, A) = A, "an unloaded font substitutes nothing");
       Assert (Sink >= 0, "sink");
    end Test_Vertical_Forms;
+
+   --  A language system: no lookup order, the required feature (16#FFFF#:
+   --  none) and the features.
+   function Lang_Sys (Features : Natural_List; Required : Natural := 16#FFFF#) return String is
+     (U16 (0) & U16 (Required) & Index_List (Features));
+
+   --  A script with a default language system (none when "") and language
+   --  system records of the given tags.
+   function Script_With (Default, Tags : String; Systems : String_List) return String is
+      Header : constant Natural := 4 + 6 * Systems'Length;
+      Heads  : Unbounded_String := +(U16 (if Default = "" then 0 else Header) & U16 (Systems'Length));
+      Bodies : Unbounded_String := +Default;
+   begin
+      for I in Systems'Range loop
+         Append (Heads, Tags (Tags'First + 4 * (I - Systems'First) .. Tags'First + 4 * (I - Systems'First) + 3)
+                 & U16 (Header + Length (Bodies)));
+         Append (Bodies, Systems (I));
+      end loop;
+      return To_String (Heads & Bodies);
+   end Script_With;
+
+   --  'vert' feature 0 names lookups 5, 1, 0 as above, 'vert' feature 1
+   --  lookup 3 (C to E), 'liga' feature 2 lookup 2.
+   Two_Verts : constant String := Tagged_List
+     ("vertvertliga", [+(U16 (0) & Index_List ([5, 1, 0])), +(U16 (0) & Index_List ([3])),
+                       +(U16 (0) & Index_List ([2]))]);
+
+   type Language_Tag_List is array (Positive range <>) of Language_Tag;
+
+   Default_Forms : constant Natural_List := [0, F_Glyph, E_Glyph, C, F_Glyph, E_Glyph, F_Glyph];
+   Second_Forms  : constant Natural_List := [0, A, B, E_Glyph, D, E_Glyph, F_Glyph];
+   No_Forms      : constant Natural_List := [0, A, B, C, D, E_Glyph, F_Glyph];
+
+   procedure Expect_Language (F : Font; Language : Language_Tag; Glyphs : Natural_List; Message : String) is
+   begin
+      for G in Glyphs'Range loop
+         Assert (Vertical_Glyph (F, G - Glyphs'First, Language) = Glyphs (G),
+                 Message & " (" & Language & "): glyph" & Natural'Image (G - Glyphs'First) & " gives"
+                 & Vertical_Glyph (F, G - Glyphs'First, Language)'Image & ", expected" & Glyphs (G)'Image);
+      end loop;
+   end Expect_Language;
+
+   function Language_Font (Scripts : String) return String is
+     (With_GSUB (Vertical_GSUB (Two_Verts, Scripts)));
+
+   procedure Test_Vertical_Languages (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      F    : Font;
+      Sink : Integer := 0;
+   begin
+      --  hani: the default language system names vert feature 0, JAN vert
+      --  feature 1. JAN reads its own; other languages and none the default.
+      Assert (Loaded (Language_Font (Tagged_List
+                ("hani", [+Script_With (Lang_Sys ([0]), "KOR JAN ", [+Lang_Sys ([0]), +Lang_Sys ([1])])])), F),
+              "JAN font loads");
+      Expect_Vertical (F, Default_Forms, "no language");
+      Expect_Language (F, "JAN ", Second_Forms, "JAN's own vert");
+      Expect_Language (F, "ZHS ", Default_Forms, "a language without a record");
+      Expect_Language (F, "KOR ", Default_Forms, "KOR's record");
+      Assert (Has_Vertical_Forms (F, "JAN ") and then Has_Vertical_Forms (F, "ZHS "), "forms for every language");
+      --  Prepared, and replaced by another prepared language.
+      Prepare_Vertical_Forms (F, "JAN ");
+      Expect_Language (F, "JAN ", Second_Forms, "JAN prepared");
+      Expect_Language (F, "ZHT ", Default_Forms, "another language while JAN is prepared");
+      Expect_Vertical (F, Default_Forms, "no language while JAN is prepared");
+      Prepare_Vertical_Forms (F, "KOR ");
+      Expect_Language (F, "KOR ", Default_Forms, "KOR prepared");
+      Expect_Language (F, "JAN ", Second_Forms, "JAN after KOR is prepared");
+      Reset (F);
+
+      --  Only a JAN language system: read when JAN is asked for, not by default.
+      Assert (Loaded (Language_Font (Tagged_List ("hani", [+Language_Only ([0, 2])])), F), "JAN-only font loads");
+      Assert (not Has_Vertical_Forms (F), "the JAN language system is not read by default");
+      Assert (Has_Vertical_Forms (F, "JAN ") and then not Has_Vertical_Forms (F, "ZHS "), "read for JAN only");
+      Expect_Vertical (F, No_Forms, "JAN-only, no language");
+      Expect_Language (F, "JAN ", Default_Forms, "JAN-only");
+      Prepare_Vertical_Forms (F, "JAN ");
+      Assert (Has_Vertical_Forms (F, "JAN "), "JAN-only prepared");
+      Expect_Language (F, "JAN ", Default_Forms, "JAN-only prepared");
+      Reset (F);
+
+      --  A JAN record of another script comes before DFLT's default.
+      Assert (Loaded (Language_Font (Tagged_List
+                ("DFLTkana", [+Script ([0]), +Script_With (Lang_Sys ([0]), "JAN ", [+Lang_Sys ([1])])])), F),
+              "DFLT and kana font loads");
+      Expect_Vertical (F, Default_Forms, "DFLT's default");
+      Expect_Language (F, "JAN ", Second_Forms, "kana's JAN before DFLT's default");
+      Reset (F);
+
+      --  DFLT's JAN record comes before another script's.
+      Assert (Loaded (Language_Font (Tagged_List
+                ("DFLTkana", [+Script_With (Lang_Sys ([2]), "JAN ", [+Lang_Sys ([1])]),
+                              +Script_With (Lang_Sys ([2]), "JAN ", [+Lang_Sys ([0])])])), F),
+              "two JAN records font loads");
+      Expect_Language (F, "JAN ", Second_Forms, "DFLT's JAN");
+      Expect_Vertical (F, No_Forms, "liga only by default");
+      Reset (F);
+
+      --  The required feature counts; a JAN record naming neither feature
+      --  leaves the default.
+      Assert (Loaded (Language_Font (Tagged_List
+                ("hani", [+Script_With (Lang_Sys ([0]), "JAN ZHT ",
+                                        [+Lang_Sys ([], Required => 1), +Lang_Sys ([2], Required => 2)])])), F),
+              "required feature font loads");
+      Expect_Language (F, "JAN ", Second_Forms, "JAN's required vert");
+      Expect_Language (F, "ZHT ", Default_Forms, "ZHT names only liga");
+      Reset (F);
+
+      --  Malformed records: offset 0, past the table, a required feature
+      --  out of range, a record count past the records; each leaves the
+      --  default (or the record that follows).
+      declare
+         Default_System : constant String := Lang_Sys ([0]);
+         Zero_Offset    : constant String :=
+           U16 (16) & U16 (2) & "JAN " & U16 (0) & "JAN " & U16 (16 + Default_System'Length) & Default_System
+           & Lang_Sys ([1]);
+         Past_End       : constant String := U16 (10) & U16 (1) & "JAN " & U16 (60_000) & Lang_Sys ([1]);
+         Bad_Required   : constant String :=
+           U16 (10) & U16 (1) & "JAN " & U16 (10 + Default_System'Length) & Default_System
+           & Lang_Sys ([], Required => 999);
+         Many_Records   : constant String :=
+           U16 (10) & U16 (16#FFFF#) & "JAN " & U16 (10 + Default_System'Length) & Default_System & Lang_Sys ([1]);
+      begin
+         Assert (Loaded (Language_Font (Tagged_List ("hani", [+Zero_Offset])), F), "offset 0 font loads");
+         Expect_Language (F, "JAN ", Second_Forms, "a record of offset 0 is skipped");
+         Expect_Vertical (F, Default_Forms, "offset 0 default");
+         Reset (F);
+         Assert (Loaded (Language_Font (Tagged_List ("hani", [+Past_End])), F), "past-end font loads");
+         Expect_Language (F, "JAN ", Second_Forms, "a record past the font: the default");
+         Reset (F);
+         Assert (Loaded (Language_Font (Tagged_List ("hani", [+Bad_Required])), F), "bad required font loads");
+         Expect_Language (F, "JAN ", Default_Forms, "a required feature out of range");
+         Reset (F);
+         Assert (Loaded (Language_Font (Tagged_List ("hani", [+Many_Records])), F), "many records font loads");
+         Expect_Language (F, "JAN ", Second_Forms, "a record count past the records");
+         Expect_Language (F, "KOR ", Default_Forms, "a record count past the records, KOR");
+         Reset (F);
+
+         --  Every truncation of a table with language systems.
+         declare
+            Table : constant String := Vertical_GSUB (Two_Verts, Tagged_List ("hani", [+Zero_Offset]));
+         begin
+            for Cut in 0 .. Table'Length loop
+               if Loaded (With_GSUB (Table (Table'First .. Table'First + Cut - 1)), F) then
+                  Prepare_Vertical_Forms (F, "JAN ");
+                  for G in 0 .. Glyph_Count + 1 loop
+                     for Language of Language_Tag_List'["JAN ", "KOR ", Default_Language] loop
+                        Assert (Vertical_Glyph (F, G, Language) < Glyph_Count
+                                or else Vertical_Glyph (F, G, Language) = G, "a substitute is a glyph of the font");
+                        Sink := Sink + Vertical_Glyph (F, G, Language) mod 7;
+                     end loop;
+                  end loop;
+               end if;
+               Reset (F);
+            end loop;
+         end;
+      end;
+      Prepare_Vertical_Forms (F, "JAN ");
+      Assert (Vertical_Glyph (F, A, "JAN ") = A and then not Has_Vertical_Forms (F, "JAN "),
+              "an unloaded font substitutes nothing for a language");
+      Assert (Sink >= 0, "sink");
+   end Test_Vertical_Languages;
 
    Real_Font_Candidates : constant array (Positive range <>) of access constant String :=
      [new String'("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
@@ -744,6 +906,9 @@ package body Textrender.KerningTests is
       AUnit.Test_Cases.Registration.Register_Routine
         (T, Test_Vertical_Forms'Access,
          "GSUB vertical forms: vrt2 and vert, formats 1 and 2, Extension, script selection, truncation");
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T, Test_Vertical_Languages'Access,
+         "GSUB vertical forms by language system: own records, required feature, malformed records");
    end Register_Tests;
 
 end Textrender.KerningTests;

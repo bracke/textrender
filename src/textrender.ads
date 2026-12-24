@@ -76,7 +76,8 @@
 --
 --  Vertical forms are read (Textrender.Fonts.Vertical_Glyph): GSUB single
 --  substitutions under 'vrt2', else 'vert', for callers setting text in
---  vertical lines.
+--  vertical lines; of the default language systems, or of an OpenType
+--  language system ("JAN ", "ZHS ", "ZHT ", "ZHH ", "KOR "...) the caller names.
 --
 --  Textrender does not support:
 --  - Shaping (GSUB beyond the single substitutions of vertical forms), or

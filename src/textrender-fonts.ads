@@ -517,27 +517,54 @@ package Textrender.Fonts is
    --  The glyph a font draws in vertical writing in place of a horizontal
    --  one (rotated or repositioned punctuation, brackets and the prolonged
    --  sound mark of CJK fonts), from GSUB single substitutions under the
-   --  'vrt2' feature, else under 'vert'. The features come from the DFLT
+   --  'vrt2' feature, else under 'vert'.
+   --
+   --  Without a language (Default_Language) the features come from the DFLT
    --  script's default language system, or when it names neither, from every
    --  script's default language system: CJK fonts such as Noto Sans CJK name
    --  'vert' only under hani and kana, and each regional face of a collection
-   --  makes its own region the default, so no language is asked for. Lookup
-   --  type 1 (formats 1 and 2), also behind Extension lookups, applied in
-   --  lookup list order, the first subtable covering the glyph deciding
-   --  within each lookup. Other lookup types, other language systems, GDEF
-   --  and lookup flags are not read. Malformed data means no substitution.
-   --  Read once when the font loads.
+   --  makes its own region the default. With a language, the language system
+   --  records of that tag come first: the DFLT script's, or when it names
+   --  neither feature there, every script's ('vrt2' before 'vert' at each
+   --  step); only when no record of the tag names either feature are the
+   --  default language systems read as above. A language system's required
+   --  feature counts when it is 'vrt2' or 'vert'. Lookup type 1 (formats 1
+   --  and 2), also behind Extension lookups, applied in lookup list order,
+   --  the first subtable covering the glyph deciding within each lookup.
+   --  Other lookup types, GDEF and lookup flags are not read. Malformed data
+   --  (a record of offset 0, an offset or index outside the table) means no
+   --  substitution from that record. The default language's forms are read
+   --  once when the font loads, a language's when Prepare_Vertical_Forms
+   --  names it; another language's are read at each call.
+
+   --  An OpenType language system tag: four characters, padded with spaces,
+   --  such as "JAN ", "ZHS ", "ZHT ", "ZHH " or "KOR ".
+   subtype Language_Tag is String (1 .. 4);
+
+   --  No language: the default language systems only.
+   Default_Language : constant Language_Tag := "dflt";
 
    --  @param F The font.
-   --  @return Whether F has vertical substitutions this crate reads.
-   function Has_Vertical_Forms (F : Font) return Boolean;
+   --  @param Language The language whose forms are asked for.
+   --  @return Whether F has vertical substitutions this crate reads for Language.
+   function Has_Vertical_Forms (F : Font; Language : Language_Tag := Default_Language) return Boolean;
 
    --  @param F The font.
    --  @param Glyph A glyph's index.
+   --  @param Language The language whose forms are asked for.
    --  @return The index of the glyph's vertical form; Glyph itself when F has none for it.
    function Vertical_Glyph
-     (F     : Font;
-      Glyph : Natural) return Natural;
+     (F        : Font;
+      Glyph    : Natural;
+      Language : Language_Tag := Default_Language) return Natural;
+
+   --  Reads Language's vertical forms once, for the calls naming it that
+   --  follow (one language besides the default is kept; preparing another
+   --  replaces it). Nothing for a font not loaded.
+   --
+   --  @param F The font.
+   --  @param Language The language.
+   procedure Prepare_Vertical_Forms (F : in out Font; Language : Language_Tag);
 
    --  Where one of the face's tables starts in the font's bytes, for a caller
    --  reading a table this crate does not (GSUB, GPOS, GDEF, kern, name...)
@@ -913,6 +940,12 @@ private
    end record;
    type Vertical_Subtable_Array is array (1 .. Max_Vertical_Subtables) of Vertical_Subtable;
 
+   --  The vertical substitution subtables of one language.
+   type Vertical_Index is record
+      Subtables : Vertical_Subtable_Array;
+      Count     : Natural := 0;
+   end record;
+
    --  A CFF INDEX: its count, offset size, where its offsets start and where
    --  its data starts (one byte before the first item, as offsets count
    --  from 1).
@@ -1041,10 +1074,11 @@ private
       Cursive_Count     : Natural := 0;
 
       --  Vertical forms, found when the font loads, and the GSUB table they
-      --  must lie in.
-      Gsub_Table         : Table_Info;
-      Vertical_Subtables : Vertical_Subtable_Array;
-      Vertical_Count     : Natural := 0;
+      --  must lie in; and those of the language last prepared.
+      Gsub_Table        : Table_Info;
+      Vertical          : Vertical_Index;
+      Prepared_Language : Language_Tag := Default_Language;
+      Language_Vertical : Vertical_Index;
    end record;
 
    --  Reads that answer 0 beyond the end of the font rather than raise, for

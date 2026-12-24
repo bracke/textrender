@@ -207,12 +207,51 @@ package body Textrender.Fonts is
 
    function Has_Mark_Attachment (F : Font) return Boolean is (F.Is_Loaded and then F.Mark_Count > 0);
 
-   function Has_Vertical_Forms (F : Font) return Boolean is (F.Is_Loaded and then F.Vertical_Count > 0);
+   --  Language's vertical substitution subtables: kept when the default or
+   --  the prepared language, else read now.
+   function Vertical_Of (F : Font; Language : Language_Tag) return Vertical_Index is
+   begin
+      if Language = Default_Language then
+         return F.Vertical;
+      elsif Language = F.Prepared_Language then
+         return F.Language_Vertical;
+      end if;
+      return Result : Vertical_Index do
+         Vertical_Forms.Index (F, Language, Result);
+      end return;
+   end Vertical_Of;
+
+   function Has_Vertical_Forms (F : Font; Language : Language_Tag := Default_Language) return Boolean is
+     (F.Is_Loaded and then Vertical_Of (F, Language).Count > 0);
 
    function Vertical_Glyph
-     (F     : Font;
-      Glyph : Natural) return Natural is
-     (if Has_Vertical_Forms (F) then Vertical_Forms.Substitute (F, Glyph) else Glyph);
+     (F        : Font;
+      Glyph    : Natural;
+      Language : Language_Tag := Default_Language) return Natural
+   is
+   begin
+      if not F.Is_Loaded then
+         return Glyph;
+      elsif Language = Default_Language then
+         return Vertical_Forms.Substitute (F, F.Vertical, Glyph);
+      elsif Language = F.Prepared_Language then
+         return Vertical_Forms.Substitute (F, F.Language_Vertical, Glyph);
+      end if;
+      return Vertical_Forms.Substitute (F, Vertical_Of (F, Language), Glyph);
+   end Vertical_Glyph;
+
+   procedure Prepare_Vertical_Forms (F : in out Font; Language : Language_Tag) is
+   begin
+      if F.Is_Loaded and then Language /= Default_Language and then Language /= F.Prepared_Language then
+         declare
+            Forms : Vertical_Index;
+         begin
+            Vertical_Forms.Index (F, Language, Forms);
+            F.Language_Vertical := Forms;
+            F.Prepared_Language := Language;
+         end;
+      end if;
+   end Prepare_Vertical_Forms;
 
    procedure Cursive
      (F                : Font;
@@ -3198,7 +3237,13 @@ package body Textrender.Fonts is
       F.Is_Loaded := True;
       Pair_Kerning.Index (F);
       Mark_Attachment.Index (F);
-      Vertical_Forms.Index (F);
+      Vertical_Forms.Find_Table (F);
+      declare
+         Default_Forms : Vertical_Index;
+      begin
+         Vertical_Forms.Index (F, Default_Language, Default_Forms);
+         F.Vertical := Default_Forms;
+      end;
 
       return Loaded;
    exception

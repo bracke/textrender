@@ -22,17 +22,22 @@ private package Textrender.Fonts.Layout_Tables is
    function Class_Of (F : Font; Table, Glyph : Natural) return Natural;
 
    --  Call Visit with the index of each lookup that a Feature feature of
-   --  some script's default language system names, in feature order. A
-   --  lookup named twice is visited twice; Visit deduplicates.
+   --  some script's default language system names, in feature order, the
+   --  language system's required feature (when it is a Feature feature)
+   --  first. A lookup named twice is visited twice; Visit deduplicates.
    --
    --  @param GPOS Where the GPOS (or GSUB: the header is the same) table starts.
    --  @param Script A script tag such as "DFLT" to read that script only; "" for every script.
+   --  @param Language A language system tag such as "JAN " to read, in each
+   --  script, the first language system record of that tag (a script without
+   --  one is skipped) in place of the default language system; "" for the default.
    procedure For_Each_Lookup
-     (F       : Font;
-      GPOS    : Natural;
-      Feature : String;
-      Visit   : not null access procedure (Lookup_Index : Natural);
-      Script  : String := "");
+     (F        : Font;
+      GPOS     : Natural;
+      Feature  : String;
+      Visit    : not null access procedure (Lookup_Index : Natural);
+      Script   : String := "";
+      Language : String := "");
 
    --  Call Visit with each subtable of the lookup, its offset and its type,
    --  resolving Extension subtables to the subtable they point at.
