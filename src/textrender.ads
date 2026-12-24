@@ -75,8 +75,9 @@
 --  is the caller's layout decision.
 --
 --  Vertical forms are read (Textrender.Fonts.Vertical_Glyph): GSUB single
---  substitutions under 'vrt2', else 'vert', for callers setting text in
---  vertical lines; of the default language systems, or of an OpenType
+--  substitutions under 'vrt2', then 'vert' for a glyph vrt2 leaves alone,
+--  for callers setting text in vertical lines; of the default language
+--  systems, or of an OpenType
 --  language system ("JAN ", "ZHS ", "ZHT ", "ZHH ", "KOR "...) the caller names.
 --
 --  Textrender does not support:

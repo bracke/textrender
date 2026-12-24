@@ -59,8 +59,10 @@ the EBDT table and the file; malformed data answers "no bitmap".
 
 Vertical forms for vertical writing come from GSUB:
 `Textrender.Fonts.Vertical_Glyph (F, Glyph)` gives the glyph a font substitutes
-under its `vrt2` feature, else `vert` (CJK punctuation, brackets, small kana and
-the prolonged sound mark), and `Has_Vertical_Forms` says whether it has any. The
+under its `vrt2` feature, or under `vert` when `vrt2` leaves the glyph alone (CJK
+punctuation, brackets, small kana and the prolonged sound mark; some fonts, such as
+Noto CJK for U+FF1A, have a form only in `vert`), and `Has_Vertical_Forms` says
+whether it has any. The
 DFLT script's default language system is read, or when that names neither
 feature, every script's default language system. An optional OpenType language
 tag (`Vertical_Glyph (F, Glyph, "JAN ")`; `"ZHS "`, `"ZHT "`, `"ZHH "`, `"KOR "`...)

@@ -23,7 +23,8 @@ package body Textrender.Fonts.Vertical_Forms is
             begin
                --  After every record of a lower or the same lookup: a
                --  lookup's subtables keep their order.
-               while Position > 1 and then Into.Subtables (Position - 1).Lookup > Lookup_Index loop
+               --  Sorted by lookup within the part being read (vrt2's, then vert's).
+               while Position > Into.Primary + 1 and then Into.Subtables (Position - 1).Lookup > Lookup_Index loop
                   Into.Subtables (Position) := Into.Subtables (Position - 1);
                   Position := Position - 1;
                end loop;
@@ -44,7 +45,9 @@ package body Textrender.Fonts.Vertical_Forms is
    type Tag_List is array (1 .. 2) of String (1 .. 4);
 
    --  The features read, in order of preference: vrt2 is vert plus the
-   --  rotation of proportional glyphs, so a font with it wants it used.
+   --  rotation of proportional glyphs, so a font with it wants it used. A
+   --  glyph its vrt2 leaves alone takes vert's form, which some fonts have
+   --  only there (Noto CJK's U+FF1A), as HarfBuzz draws it.
    Features : constant Tag_List := ["vrt2", "vert"];
 
    procedure Find_Table (F : in out Font) is
@@ -64,18 +67,22 @@ package body Textrender.Fonts.Vertical_Forms is
          Add_Lookup (F, Into, GSUB, Lookup_Index);
       end Visit;
 
-      --  The first feature of Features some of the language systems of
-      --  Language_Name ("" for the default ones) name: the DFLT script's,
-      --  else every script's.
+      --  Each feature of Features, as the language systems of Language_Name
+      --  ("" for the default ones) name it: the DFLT script's, else every
+      --  script's. vrt2's subtables become the Primary part.
       procedure Read (Language_Name : String) is
+         Before : Natural;
       begin
          for Feature of Features loop
+            Before := Into.Count;
             Layout_Tables.For_Each_Lookup (F, GSUB, Feature, Visit'Access, Script => "DFLT",
                                            Language => Language_Name);
-            if Into.Count = 0 then
+            if Into.Count = Before then
                Layout_Tables.For_Each_Lookup (F, GSUB, Feature, Visit'Access, Language => Language_Name);
             end if;
-            exit when Into.Count > 0;
+            if Feature = "vrt2" then
+               Into.Primary := Into.Count;
+            end if;
          end loop;
       end Read;
    begin
@@ -128,21 +135,35 @@ package body Textrender.Fonts.Vertical_Forms is
    end Apply;
 
    function Substitute (F : Font; Forms : Vertical_Index; Glyph : Natural) return Natural is
-      Current : Natural := Glyph;
-      Done    : Boolean := False;
-      Next    : Natural;
+
+      --  The lookups of subtables First .. Last applied in turn to Start.
+      function Pass (First, Last : Positive; Start : Natural) return Natural is
+         Current : Natural := Start;
+         Done    : Boolean := False;
+         Next    : Natural;
+      begin
+         for I in First .. Last loop
+            if I > First and then Forms.Subtables (I).Lookup /= Forms.Subtables (I - 1).Lookup then
+               Done := False;
+            end if;
+            --  Within a lookup the first subtable that covers the glyph decides.
+            if not Done and then Apply (F, Forms.Subtables (I).Offset, Current, Next) then
+               Current := Next;
+               Done := True;
+            end if;
+         end loop;
+         return Current;
+      end Pass;
+
+      Result : Natural := Glyph;
    begin
-      for I in 1 .. Forms.Count loop
-         if I > 1 and then Forms.Subtables (I).Lookup /= Forms.Subtables (I - 1).Lookup then
-            Done := False;
-         end if;
-         --  Within a lookup the first subtable that covers the glyph decides.
-         if not Done and then Apply (F, Forms.Subtables (I).Offset, Current, Next) then
-            Current := Next;
-            Done := True;
-         end if;
-      end loop;
-      return Current;
+      if Forms.Primary > 0 then
+         Result := Pass (1, Forms.Primary, Glyph);
+      end if;
+      if Result = Glyph and then Forms.Count > Forms.Primary then
+         Result := Pass (Forms.Primary + 1, Forms.Count, Glyph);   --  vert, for a glyph vrt2 leaves alone
+      end if;
+      return Result;
    end Substitute;
 
 end Textrender.Fonts.Vertical_Forms;

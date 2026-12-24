@@ -598,10 +598,12 @@ package body Textrender.KerningTests is
       Expect_Vertical (F, [0, F_Glyph, E_Glyph, C, F_Glyph, E_Glyph, F_Glyph, 7], "vert");
       Reset (F);
 
-      --  vrt2 preferred to vert: C to E then E to A, past the substitute out of range.
+      --  vrt2 preferred to vert: C to E then E to A, past the substitute out
+      --  of range; a glyph vrt2 leaves alone takes vert's form (A to F, B to
+      --  E, D to F), and vert is not applied after a vrt2 substitution.
       Assert (Loaded (With_GSUB (Vertical_GSUB (Vert_Liga, Tagged_List ("DFLT", [+Script ([0, 1, 2])]))), F),
               "vrt2 font loads");
-      Expect_Vertical (F, [0, A, B, A, D, A, F_Glyph], "vrt2");
+      Expect_Vertical (F, [0, F_Glyph, E_Glyph, A, F_Glyph, A, F_Glyph], "vrt2, then vert");
       Reset (F);
 
       --  DFLT names only liga: the other scripts' default language systems

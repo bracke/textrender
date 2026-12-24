@@ -940,10 +940,12 @@ private
    end record;
    type Vertical_Subtable_Array is array (1 .. Max_Vertical_Subtables) of Vertical_Subtable;
 
-   --  The vertical substitution subtables of one language.
+   --  The vertical substitution subtables of one language: the first
+   --  Primary are vrt2's, the rest vert's, each part in lookup order.
    type Vertical_Index is record
       Subtables : Vertical_Subtable_Array;
       Count     : Natural := 0;
+      Primary   : Natural := 0;
    end record;
 
    --  A CFF INDEX: its count, offset size, where its offsets start and where
