@@ -74,8 +74,13 @@
 --  adjustments under the 'kern' feature, or a legacy kern table. Applying it
 --  is the caller's layout decision.
 --
+--  Vertical forms are read (Textrender.Fonts.Vertical_Glyph): GSUB single
+--  substitutions under 'vrt2', else 'vert', for callers setting text in
+--  vertical lines.
+--
 --  Textrender does not support:
---  - Shaping (GSUB), or GPOS positioning beyond pair kerning
+--  - Shaping (GSUB beyond the single substitutions of vertical forms), or
+--    GPOS positioning beyond pair kerning, mark and cursive attachment
 --  - Variable font instances other than the default
 --  - Hinting bytecode and CFF hints
 --  - Subpixel (LCD) rendering

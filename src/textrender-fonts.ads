@@ -512,6 +512,33 @@ package Textrender.Fonts is
       Entry_X, Entry_Y : out Integer;
       Right_To_Left    : out Boolean);
 
+   --  Vertical forms
+   --  --------------
+   --  The glyph a font draws in vertical writing in place of a horizontal
+   --  one (rotated or repositioned punctuation, brackets and the prolonged
+   --  sound mark of CJK fonts), from GSUB single substitutions under the
+   --  'vrt2' feature, else under 'vert'. The features come from the DFLT
+   --  script's default language system, or when it names neither, from every
+   --  script's default language system: CJK fonts such as Noto Sans CJK name
+   --  'vert' only under hani and kana, and each regional face of a collection
+   --  makes its own region the default, so no language is asked for. Lookup
+   --  type 1 (formats 1 and 2), also behind Extension lookups, applied in
+   --  lookup list order, the first subtable covering the glyph deciding
+   --  within each lookup. Other lookup types, other language systems, GDEF
+   --  and lookup flags are not read. Malformed data means no substitution.
+   --  Read once when the font loads.
+
+   --  @param F The font.
+   --  @return Whether F has vertical substitutions this crate reads.
+   function Has_Vertical_Forms (F : Font) return Boolean;
+
+   --  @param F The font.
+   --  @param Glyph A glyph's index.
+   --  @return The index of the glyph's vertical form; Glyph itself when F has none for it.
+   function Vertical_Glyph
+     (F     : Font;
+      Glyph : Natural) return Natural;
+
    --  Where one of the face's tables starts in the font's bytes, for a caller
    --  reading a table this crate does not (GSUB, GPOS, GDEF, kern, name...)
    --  through Byte_At, U16 and I16 after Has_Bytes. A table whose directory
@@ -877,6 +904,15 @@ private
    end record;
    type Cursive_Subtable_Array is array (1 .. Max_Cursive_Subtables) of Cursive_Subtable;
 
+   --  A GSUB single substitution subtable the 'vrt2' or 'vert' feature
+   --  selects, and the lookup it belongs to; kept sorted by lookup.
+   Max_Vertical_Subtables : constant := 64;
+   type Vertical_Subtable is record
+      Lookup : Natural := 0;
+      Offset : Natural := 0;
+   end record;
+   type Vertical_Subtable_Array is array (1 .. Max_Vertical_Subtables) of Vertical_Subtable;
+
    --  A CFF INDEX: its count, offset size, where its offsets start and where
    --  its data starts (one byte before the first item, as offsets count
    --  from 1).
@@ -1003,6 +1039,12 @@ private
       Mark_Count     : Natural := 0;
       Cursive_Subtables : Cursive_Subtable_Array;
       Cursive_Count     : Natural := 0;
+
+      --  Vertical forms, found when the font loads, and the GSUB table they
+      --  must lie in.
+      Gsub_Table         : Table_Info;
+      Vertical_Subtables : Vertical_Subtable_Array;
+      Vertical_Count     : Natural := 0;
    end record;
 
    --  Reads that answer 0 beyond the end of the font rather than raise, for

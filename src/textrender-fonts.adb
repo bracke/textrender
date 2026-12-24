@@ -10,6 +10,7 @@ with Textrender.Fonts.CFF;
 with Textrender.Fonts.Mark_Attachment;
 with Textrender.Fonts.Pair_Kerning;
 with Textrender.Fonts.Type1;
+with Textrender.Fonts.Vertical_Forms;
 
 package body Textrender.Fonts is
 
@@ -205,6 +206,13 @@ package body Textrender.Fonts is
    end Kerning;
 
    function Has_Mark_Attachment (F : Font) return Boolean is (F.Is_Loaded and then F.Mark_Count > 0);
+
+   function Has_Vertical_Forms (F : Font) return Boolean is (F.Is_Loaded and then F.Vertical_Count > 0);
+
+   function Vertical_Glyph
+     (F     : Font;
+      Glyph : Natural) return Natural is
+     (if Has_Vertical_Forms (F) then Vertical_Forms.Substitute (F, Glyph) else Glyph);
 
    procedure Cursive
      (F                : Font;
@@ -3190,6 +3198,7 @@ package body Textrender.Fonts is
       F.Is_Loaded := True;
       Pair_Kerning.Index (F);
       Mark_Attachment.Index (F);
+      Vertical_Forms.Index (F);
 
       return Loaded;
    exception

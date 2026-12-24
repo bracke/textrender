@@ -527,6 +527,142 @@ package body Textrender.KerningTests is
 
    --  A kerned proportional face each host has: DejaVu Sans on Linux, Arial
    --  on macOS and Windows. Both kern A V closer.
+   --  Vertical forms. GSUB lookups over glyphs A .. F (E = 5, F = 6):
+   --
+   --  * 0: single format 1, A + 3 (A to D);
+   --  * 1: Extension to single format 2, B to E and D to F;
+   --  * 2: single format 1, C + 1 (under 'liga' only);
+   --  * 3: single format 1, C + 2 (C to E);
+   --  * 4: single format 2 giving E glyph 9, past the font's glyphs, then
+   --    single format 1, E - 4 (E to A);
+   --  * 5: a multiple substitution (type 2), never read.
+   E_Glyph : constant := 5;
+   F_Glyph : constant := 6;
+
+   function Single_1 (Glyph : Natural; Delta_Value : Integer) return String is
+     (U16 (1) & U16 (6) & I16 (Delta_Value) & Coverage ([Glyph]));
+
+   function Single_2 (Glyphs, Substitutes : Natural_List) return String is
+      Result : Unbounded_String := +(U16 (2) & U16 (6 + 2 * Substitutes'Length) & U16 (Substitutes'Length));
+   begin
+      for S of Substitutes loop
+         Append (Result, U16 (S));
+      end loop;
+      return To_String (Result) & Coverage (Glyphs);
+   end Single_2;
+
+   --  A GSUB with the lookups above under the given feature and script lists.
+   function Vertical_GSUB (Features, Scripts : String) return String is
+      Lookups : constant String := Offset_List
+        ([+Lookup (1, [+Single_1 (A, 3)]),
+          +Lookup (7, [+(U16 (1) & U16 (1) & U32 (8) & Single_2 ([B, D], [E_Glyph, F_Glyph]))]),
+          +Lookup (1, [+Single_1 (C, 1)]),
+          +Lookup (1, [+Single_1 (C, 2)]),
+          +Lookup (1, [+Single_2 ([E_Glyph], [9]), +Single_1 (E_Glyph, -4)]),
+          +Lookup (2, [+Single_1 (B, 1)])]);
+   begin
+      return U16 (1) & U16 (0) & U16 (10) & U16 (10 + Scripts'Length) & U16 (10 + Scripts'Length + Features'Length)
+        & Scripts & Features & Lookups;
+   end Vertical_GSUB;
+
+   --  'vert' names lookups 5, 1, 0 (out of order: applied in lookup order),
+   --  'liga' lookup 2, 'vrt2' lookups 4, 3.
+   Vert_Liga : constant String := Tagged_List
+     ("vertligavrt2", [+(U16 (0) & Index_List ([5, 1, 0])), +(U16 (0) & Index_List ([2])),
+                       +(U16 (0) & Index_List ([4, 3]))]);
+
+   --  A script with no default language system and a JAN one naming these features.
+   function Language_Only (Features : Natural_List) return String is
+     (U16 (0) & U16 (1) & "JAN " & U16 (10) & U16 (0) & U16 (16#FFFF#) & Index_List (Features));
+
+   procedure Expect_Vertical (F : Font; Glyphs : Natural_List; Message : String) is
+   begin
+      for G in Glyphs'Range loop
+         Assert (Vertical_Glyph (F, G - Glyphs'First) = Glyphs (G),
+                 Message & ": glyph" & Natural'Image (G - Glyphs'First) & " gives"
+                 & Vertical_Glyph (F, G - Glyphs'First)'Image & ", expected" & Glyphs (G)'Image);
+      end loop;
+   end Expect_Vertical;
+
+   function With_GSUB (Table : String) return String is (Sfnt (Base_Tables & [+"GSUB", +Table]));
+
+   procedure Test_Vertical_Forms (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      F    : Font;
+      Sink : Integer := 0;
+   begin
+      --  vert only (feature 0) under DFLT: A to D then D to F, B to E, D to F.
+      Assert (Loaded (With_GSUB (Vertical_GSUB (Vert_Liga, Tagged_List ("DFLT", [+Script ([0, 1])]))), F),
+              "vert font loads");
+      Assert (Has_Vertical_Forms (F), "vert found");
+      Expect_Vertical (F, [0, F_Glyph, E_Glyph, C, F_Glyph, E_Glyph, F_Glyph, 7], "vert");
+      Reset (F);
+
+      --  vrt2 preferred to vert: C to E then E to A, past the substitute out of range.
+      Assert (Loaded (With_GSUB (Vertical_GSUB (Vert_Liga, Tagged_List ("DFLT", [+Script ([0, 1, 2])]))), F),
+              "vrt2 font loads");
+      Expect_Vertical (F, [0, A, B, A, D, A, F_Glyph], "vrt2");
+      Reset (F);
+
+      --  DFLT names only liga: the other scripts' default language systems
+      --  are read; a script's other language systems are not.
+      Assert (Loaded (With_GSUB (Vertical_GSUB
+                (Vert_Liga, Tagged_List ("DFLThanikana", [+Script ([1]), +Language_Only ([2]), +Script ([0])]))), F),
+              "kana font loads");
+      Expect_Vertical (F, [0, F_Glyph, E_Glyph, C, F_Glyph], "kana's default language system");
+      Reset (F);
+      Assert (Loaded (With_GSUB (Vertical_GSUB (Vert_Liga, Tagged_List ("hani", [+Language_Only ([0, 2])]))), F),
+              "JAN font loads");
+      Assert (not Has_Vertical_Forms (F), "a language system other than the default is not read");
+      Expect_Vertical (F, [0, A, B, C, D, E_Glyph], "JAN only");
+      Reset (F);
+
+      --  When DFLT names vert, another script's vert is not read.
+      Assert (Loaded (With_GSUB (Vertical_GSUB
+                (Tagged_List ("vertvert", [+(U16 (0) & Index_List ([0])), +(U16 (0) & Index_List ([1]))]),
+                 Tagged_List ("DFLTkana", [+Script ([0]), +Script ([1])]))), F),
+              "two-script font loads");
+      Expect_Vertical (F, [0, D, B, C, D], "DFLT's vert only");
+      Reset (F);
+
+      --  No GSUB, another version, a feature with no single substitution.
+      Assert (Loaded (Sfnt (Base_Tables), F), "font without GSUB loads");
+      Assert (not Has_Vertical_Forms (F), "no GSUB, no vertical forms");
+      Expect_Vertical (F, [0, A, B], "no GSUB");
+      Reset (F);
+      declare
+         Table : constant String := Vertical_GSUB (Vert_Liga, Tagged_List ("DFLT", [+Script ([0])]));
+      begin
+         Assert (Loaded (With_GSUB (U16 (2) & Table (Table'First + 2 .. Table'Last)), F), "GSUB 2.0 loads");
+         Assert (not Has_Vertical_Forms (F), "GSUB of another major version is not read");
+         Reset (F);
+         Assert (Loaded (With_GSUB (Vertical_GSUB
+                   (Tagged_List ("vert", [+(U16 (0) & Index_List ([5]))]), Tagged_List ("DFLT", [+Script ([0])]))),
+                   F), "multiple substitution font loads");
+         Assert (not Has_Vertical_Forms (F), "a multiple substitution is not a vertical form");
+         Reset (F);
+
+         --  Every truncation of the table, and the table filled with 16#FF#.
+         for Cut in 0 .. Table'Length loop
+            if Loaded (With_GSUB (Table (Table'First .. Table'First + Cut - 1)), F) then
+               for G in 0 .. Glyph_Count + 1 loop
+                  Assert (Vertical_Glyph (F, G) < Glyph_Count or else Vertical_Glyph (F, G) = G,
+                          "a substitute is a glyph of the font");
+                  Sink := Sink + Vertical_Glyph (F, G) mod 7;
+               end loop;
+            end if;
+            Reset (F);
+         end loop;
+         Assert (Loaded (With_GSUB (U16 (1) & Table'Length * U8 (255)), F), "garbage GSUB loads");
+         for G in 0 .. Glyph_Count loop
+            Sink := Sink + Vertical_Glyph (F, G) mod 7;
+         end loop;
+         Reset (F);
+      end;
+      Assert (Vertical_Glyph (F, A) = A, "an unloaded font substitutes nothing");
+      Assert (Sink >= 0, "sink");
+   end Test_Vertical_Forms;
+
    Real_Font_Candidates : constant array (Positive range <>) of access constant String :=
      [new String'("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
       new String'("/usr/share/fonts/TTF/DejaVuSans.ttf"),
@@ -605,6 +741,9 @@ package body Textrender.KerningTests is
         (T, Test_Marks'Access, "GPOS mark to base, ligature and mark, feature selection, truncation");
       AUnit.Test_Cases.Registration.Register_Routine
         (T, Test_Cursive'Access, "GPOS cursive entry and exit anchors, the RightToLeft flag, truncation");
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T, Test_Vertical_Forms'Access,
+         "GSUB vertical forms: vrt2 and vert, formats 1 and 2, Extension, script selection, truncation");
    end Register_Tests;
 
 end Textrender.KerningTests;

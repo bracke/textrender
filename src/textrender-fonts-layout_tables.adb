@@ -90,7 +90,8 @@ package body Textrender.Fonts.Layout_Tables is
      (F       : Font;
       GPOS    : Natural;
       Feature : String;
-      Visit   : not null access procedure (Lookup_Index : Natural))
+      Visit   : not null access procedure (Lookup_Index : Natural);
+      Script  : String := "")
    is
       Scripts  : constant Natural := GPOS + Safe_U16 (F, GPOS + 4);
       Features : constant Natural := GPOS + Safe_U16 (F, GPOS + 6);
@@ -98,11 +99,11 @@ package body Textrender.Fonts.Layout_Tables is
    begin
       for I in 0 .. Natural'Min (Safe_U16 (F, Scripts), Max_Records) - 1 loop
          declare
-            Script  : constant Natural := Scripts + Safe_U16 (F, Scripts + 2 + 6 * I + 4);
-            Default : constant Natural := Safe_U16 (F, Script);
-            System  : constant Natural := Script + Default;
+            Script_Table : constant Natural := Scripts + Safe_U16 (F, Scripts + 2 + 6 * I + 4);
+            Default      : constant Natural := Safe_U16 (F, Script_Table);
+            System       : constant Natural := Script_Table + Default;
          begin
-            if Default /= 0 then
+            if Default /= 0 and then (Script = "" or else Tag_Is (F, Scripts + 2 + 6 * I, Script)) then
                for J in 0 .. Natural'Min (Safe_U16 (F, System + 4), Max_Records) - 1 loop
                   declare
                      Feature_Index  : constant Natural := Safe_U16 (F, System + 6 + 2 * J);
@@ -126,10 +127,11 @@ package body Textrender.Fonts.Layout_Tables is
    end For_Each_Lookup;
 
    procedure For_Each_Subtable
-     (F            : Font;
-      GPOS         : Natural;
-      Lookup_Index : Natural;
-      Visit        : not null access procedure (Offset, Kind : Natural))
+     (F              : Font;
+      GPOS           : Natural;
+      Lookup_Index   : Natural;
+      Visit          : not null access procedure (Offset, Kind : Natural);
+      Extension_Kind : Natural := 9)
    is
       List : constant Natural := GPOS + Safe_U16 (F, GPOS + 8);
    begin
@@ -146,7 +148,7 @@ package body Textrender.Fonts.Layout_Tables is
                Subtable : Natural := Lookup + Safe_U16 (F, Lookup + 6 + 2 * S);
                Type_Of  : Natural := Kind;
             begin
-               if Kind = 9 then
+               if Kind = Extension_Kind then
                   if Safe_U16 (F, Subtable) = 1 then
                      Type_Of := Safe_U16 (F, Subtable + 2);
                      Subtable := Subtable + Safe_U32 (F, Subtable + 4);

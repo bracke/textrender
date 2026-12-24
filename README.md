@@ -57,6 +57,16 @@ read, and composites (8, 9) of those. A font with such strikes and no outlines
 loads (`Is_Bitmap_Only`), as a colour-bitmap font does. Every read stays within
 the EBDT table and the file; malformed data answers "no bitmap".
 
+Vertical forms for vertical writing come from GSUB:
+`Textrender.Fonts.Vertical_Glyph (F, Glyph)` gives the glyph a font substitutes
+under its `vrt2` feature, else `vert` (CJK punctuation, brackets, small kana and
+the prolonged sound mark), and `Has_Vertical_Forms` says whether it has any. The
+DFLT script's default language system is read, or when that names neither
+feature, every script's default language system; single substitutions (lookup
+type 1, formats 1 and 2, also behind Extension lookups) only, applied in lookup
+order. Every subtable, coverage table and substitute must lie inside GSUB and
+name a glyph of the font; malformed data means no substitution.
+
 The public API supports both Unicode codepoint lookup (`Get_Glyph`) and direct
 primary-font glyph-index lookup (`Get_Glyph_By_Index`) for callers that perform
 text shaping externally.
