@@ -5,6 +5,7 @@ with Textrender.OutlineTests;
 with Textrender.Type1Tests;
 with Textrender.BitmapTests;
 with Textrender.KerningTests;
+with Textrender.MathTests;
 
 package body Textrender_Suite is
 
@@ -18,6 +19,7 @@ package body Textrender_Suite is
       Ret.Add_Test (Test_Case_Access'(new Textrender.Type1Tests.Textrender_Type1_Case));
       Ret.Add_Test (Test_Case_Access'(new Textrender.BitmapTests.Textrender_Bitmap_Case));
       Ret.Add_Test (Test_Case_Access'(new Textrender.KerningTests.Textrender_Kerning_Case));
+      Ret.Add_Test (Test_Case_Access'(new Textrender.MathTests.Textrender_Math_Case));
 
       return Ret;
    end Suite;

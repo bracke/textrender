@@ -20,3 +20,12 @@ and 1 of ImagelibCollection.otc
   hostile charstrings on purpose: endless recursion, stack overflow,
   exponential subroutine fan-out, a hint mask past the end, nonsense
   operators, seac of seac.
+
+DejaVuMathTeXGyre.ttf
+  DejaVu Math TeX Gyre from the DejaVu fonts 2.37
+  (https://dejavu-fonts.github.io/), unchanged, for its OpenType MATH table.
+  Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera
+  is a trademark of Bitstream, Inc. DejaVu changes and the math extensions
+  are in the public domain. Licensed under the Bitstream Vera Fonts licence,
+  which DejaVu's LICENSE (https://dejavu-fonts.github.io/License.html) gives
+  in full.

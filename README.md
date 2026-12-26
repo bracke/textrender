@@ -57,6 +57,14 @@ read, and composites (8, 9) of those. A font with such strikes and no outlines
 loads (`Is_Bitmap_Only`), as a colour-bitmap font does. Every read stays within
 the EBDT table and the file; malformed data answers "no bitmap".
 
+The OpenType MATH table is read by `Textrender.Fonts.Math`, for a formula
+typesetter: `Has_Math`, every MathConstants value (`Math_Constant`, in font
+units or as the table's percentages), italic corrections, top accent
+attachments, extended shapes, and each glyph's larger forms in either
+direction (`Variant_Count`, `Variant`) and the parts it is assembled from past
+the largest (`Part_Count`, `Part_At`, `Min_Connector_Overlap`). Device tables
+and MathKernInfo are not read. Every read is bounded and every count capped.
+
 Vertical forms for vertical writing come from GSUB:
 `Textrender.Fonts.Vertical_Glyph (F, Glyph)` gives the glyph a font substitutes
 under its `vrt2` feature, or under `vert` when `vrt2` leaves the glyph alone (CJK
