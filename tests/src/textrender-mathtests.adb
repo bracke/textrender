@@ -125,6 +125,8 @@ package body Textrender.MathTests is
       Assert (Part_Count (F, Brace, True) = 5 and then Part_At (F, Brace, True, 3).Glyph = 3603
               and then not Part_At (F, Brace, True, 3).Extender and then Part_At (F, Brace, True, 4).Extender,
               "a brace has its middle between two extenders");
+      Variant (F, Arrow, False, 2, Form, Advance);
+      Assert (Form = 2976 and then Advance = 1257, "the arrow's wider form");
       Assert (Variant_Count (F, Arrow, False) = 2 and then Variant_Count (F, Arrow, True) = 0
               and then Part_Count (F, Arrow, False) = 3 and then Part_At (F, Arrow, False, 2).Extender,
               "an arrow grows sideways");
@@ -211,8 +213,42 @@ package body Textrender.MathTests is
       Paren := Glyph (F, Character'Pos ('('));
       Assert (Variant_Count (F, Paren, True) = 7, "unchanged, seven");
       Reset (F);
+      --  Fewer vertical constructions than glyphs covered: the second glyph,
+      --  a closing parenthesis, then has none. (The count sits at 11546 in
+      --  this font's table.)
+      Assert (Load_From_Memory (F, Changed (11_546, 0, 1)) = Loaded, "loads with one construction");
+      Assert (Variant_Count (F, Glyph (F, Character'Pos ('(')), True) = 7
+              and then Variant_Count (F, Glyph (F, Character'Pos (')')), True) = 0, "past the count, none");
+      Reset (F);
+      --  An italic correction in the parenthesis's assembly, at 15212.
+      Assert (Load_From_Memory (F, Changed (15_212, 0, 100)) = Loaded, "loads with an italic correction");
+      Assert (Assembly_Italic_Correction (F, Glyph (F, Character'Pos ('(')), True) = 100
+              and then Assembly_Italic_Correction (F, Glyph (F, Character'Pos ('(')), False) = 0,
+              "an assembly's italic correction");
+      Reset (F);
       Assert (Ada.Directories.Exists (Math_Font), "fixture");
    end Test_Hostile;
+
+   --  A glyph's ink, from the font of the chain that draws it.
+   procedure Test_Glyph_Ink (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      R : Textrender.Renderer;
+      Up, Down, X_Up, X_Down, G_Up, G_Down : Float;
+   begin
+      Assert (Textrender.Glyph_Ink (R, Character'Pos ('x'), Up, Down) = Textrender.Font_Not_Loaded,
+              "before a font");
+      Assert (Textrender.Load_Font (R, Path => Math_Font, Pixel_Size => 100, Cell_Width => 50, Cell_Height => 120,
+                                    Atlas_Width => 256, Atlas_Height => 256) = Textrender.Success, "load");
+      Assert (Textrender.Glyph_Ink (R, Character'Pos ('X'), Up, Down) = Textrender.Success
+              and then Textrender.Glyph_Ink (R, Character'Pos ('x'), X_Up, X_Down) = Textrender.Success
+              and then Textrender.Glyph_Ink (R, Character'Pos ('g'), G_Up, G_Down) = Textrender.Success,
+              "found");
+      Assert (Up > X_Up + 10.0 and then Up < 100.0 and then abs Down < 2.0 and then G_Down > 10.0
+              and then abs (X_Up - G_Up) < 5.0, "the ink" & Up'Image & X_Up'Image & G_Down'Image);
+      Assert (Textrender.Glyph_Ink (R, Character'Pos (' '), Up, Down) = Textrender.Success
+              and then Up = 0.0 and then Down = 0.0, "a space has none");
+      Assert (Textrender.Glyph_Ink (R, 16#E000#, Up, Down) = Textrender.Glyph_Missing, "a missing glyph");
+   end Test_Glyph_Ink;
 
    overriding procedure Register_Tests (T : in out Textrender_Math_Case) is
    begin
@@ -220,6 +256,7 @@ package body Textrender.MathTests is
       AUnit.Test_Cases.Registration.Register_Routine (T, Test_Glyph_Info'Access, "MATH glyph information");
       AUnit.Test_Cases.Registration.Register_Routine (T, Test_Variants'Access, "MATH variants and assemblies");
       AUnit.Test_Cases.Registration.Register_Routine (T, Test_Hostile'Access, "a hostile MATH table");
+      AUnit.Test_Cases.Registration.Register_Routine (T, Test_Glyph_Ink'Access, "a glyph's ink");
    end Register_Tests;
 
 end Textrender.MathTests;

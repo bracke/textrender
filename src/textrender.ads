@@ -319,6 +319,17 @@ package Textrender is
       M     : out Glyph_Metric;
       Style : Font_Style := Regular) return Status_Code;
 
+   --  How far C's glyph is inked above and below the baseline, in pixels at
+   --  the renderer's pixel size, from the font of the chain that draws it:
+   --  the outline's own bounds, where Get_Glyph's Bearing_Y and H are the
+   --  font's line for every glyph. Glyph_Missing where no font maps C; an
+   --  empty glyph (a space) has Up = Down = 0.
+   function Glyph_Ink
+     (R    : Renderer;
+      C    : Codepoint;
+      Up   : out Float;
+      Down : out Float) return Status_Code;
+
    --  Return glyph metrics and atlas coordinates for a concrete font glyph
    --  index in one font of the chain: the primary font for Font_Index 0, the
    --  Nth fallback for N (see Font_Index_For and Font_Path).

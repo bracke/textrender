@@ -584,6 +584,45 @@ package body Textrender is
    --  Get_Glyph
    -----------------------------
 
+   function Glyph_Ink
+     (R    : Renderer;
+      C    : Codepoint;
+      Up   : out Float;
+      Down : out Float) return Status_Code
+   is
+      Selected : Textrender.Fonts.Font := R.State.Font;
+      G : Textrender.Fonts.Glyph_Info;
+   begin
+      Up := 0.0;
+      Down := 0.0;
+      if not Textrender.Fonts.Loaded (R.State.Font) then
+         return Font_Not_Loaded;
+      end if;
+      --  The font Get_Glyph draws C with.
+      if not Textrender.Fonts.Has_Glyph (R.State.Font, C) then
+         for F of R.State.Fallbacks loop
+            if Textrender.Fonts.Has_Glyph (F, C)
+              and then not Textrender.Fonts.Is_Bitmap_Only (F)
+            then
+               Selected := F;
+               exit;
+            end if;
+         end loop;
+      end if;
+      if Textrender.Fonts.Lookup_Glyph (Selected, C, G) /= Textrender.Fonts.Glyph_Found then
+         return Glyph_Missing;
+      end if;
+      --  An empty glyph's bounds are zero.
+      declare
+         Scale : constant Float :=
+           Float (R.State.Pixel_Size) / Float (Textrender.Fonts.Units_Per_Em (Selected));
+      begin
+         Up := Float (G.Bounds.Y_Max) * Scale;
+         Down := Float (-G.Bounds.Y_Min) * Scale;
+      end;
+      return Success;
+   end Glyph_Ink;
+
    function Get_Glyph
      (R     : in out Renderer;
       C     : Codepoint;
