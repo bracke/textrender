@@ -2,8 +2,9 @@ name: ci
 
 # Builds textrender and runs its suite on Linux, macOS and Windows.
 #
-# The matrix earns its place even though this crate has no per-host source. It
-# reads font files byte by byte, and the colour-bitmap work made the gap
+# The matrix earns its place: files are mapped into memory by per-host source
+# (src-posix, src-windows), and font files are read byte by byte, where the
+# colour-bitmap work made the gap
 # concrete: the sbix reader exists for a format only Apple ships, and until this
 # ran on macOS nothing had compiled it there except a consumer's build.
 

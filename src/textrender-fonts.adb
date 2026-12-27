@@ -6,12 +6,8 @@ with Ada.Numerics.Elementary_Functions; use Ada.Numerics.Elementary_Functions;
 with Ada.Streams.Stream_IO;
 with Ada.Unchecked_Deallocation;
 with System;
-pragma Warnings (Off, "*is an internal GNAT unit*");
-pragma Warnings (Off, "*use of this unit is non-portable*");
-with System.Mmap;
-pragma Warnings (On, "*use of this unit is non-portable*");
-pragma Warnings (On, "*is an internal GNAT unit*");
 
+with Textrender.File_Maps;
 with Textrender.Fonts.CFF;
 with Textrender.Fonts.Mark_Attachment;
 with Textrender.Fonts.Pair_Kerning;
@@ -29,7 +25,7 @@ package body Textrender.Fonts is
    end record with Convention => C;
 
    type Font_Mapping is record
-      Region : System.Mmap.Mapped_Region;
+      Map    : File_Maps.File_Map;
       Bounds : aliased Array_Bounds;
    end record;
 
@@ -66,7 +62,7 @@ package body Textrender.Fonts is
 
    procedure Unmap (Mapping : in out Font_Mapping_Access) is
    begin
-      System.Mmap.Free (Mapping.Region);
+      File_Maps.Close (Mapping.Map);
       Free (Mapping);
    end Unmap;
 
@@ -3603,37 +3599,23 @@ package body Textrender.Fonts is
      (F    : in out Font;
       Path : String) return Load_Result
    is
-      use type System.Mmap.Mapped_File;
-      use type System.Mmap.File_Size;
-      File : System.Mmap.Mapped_File;
-      Size : System.Mmap.File_Size;
+      use type System.Address;
    begin
       Reset (F);
       if Path'Length = 0 then
          return Invalid_Input;
       end if;
-      File := System.Mmap.Open_Read_No_Exception (Face_File (Path));
-      if File = System.Mmap.Invalid_Mapped_File then
-         return Load_Failed;
-      end if;
-      Size := System.Mmap.Length (File);
-      if Size = 0 or else Size > System.Mmap.File_Size (Natural'Last / 2) then
-         System.Mmap.Close (File);
-         return Load_Failed;
-      end if;
       F.Mapping := new Font_Mapping;
-      F.Mapping.Region := System.Mmap.Read (File);
-      --  The region outlives its file: a font keeps no file open.
-      System.Mmap.Close (File);
-      if System.Mmap.Last (F.Mapping.Region) /= Natural (Size) then
+      File_Maps.Open (F.Mapping.Map, Face_File (Path));
+      if F.Mapping.Map.Elements = System.Null_Address then
+         --  A missing file is refused there; one the host cannot map is read.
          Reset (F);
-         return Load_Failed;
+         return Load (F, Path);
       end if;
-      View_Mapped (F.Data, F.Mapping, System.Mmap.Data (F.Mapping.Region).all'Address, Natural (Size));
+      View_Mapped (F.Data, F.Mapping, F.Mapping.Map.Elements, F.Mapping.Map.Size);
       return Finish_Load (F, Face_Index (Path));
    exception
       when others =>
-         System.Mmap.Close (File);
          Reset (F);
          return Load_Failed;
    end Load_Mapped;
