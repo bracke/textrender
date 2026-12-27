@@ -221,6 +221,10 @@ package Textrender is
    --  Loading a font resets previous font state, atlas contents, and glyph
    --  cache held by R. It also clears any fallback fonts previously appended
    --  with Add_Fallback_Font.
+   --
+   --  Mapped maps the file rather than copy it (Textrender.Fonts.Load_Mapped):
+   --  for a font installed on the host, whose memory it can then share and
+   --  take back, not for a file that may be cut short while in use.
    function Load_Font
      (R            : in out Renderer;
       Path         : String;
@@ -228,7 +232,8 @@ package Textrender is
       Cell_Width   : Positive;
       Cell_Height  : Positive;
       Atlas_Width  : Positive;
-      Atlas_Height : Positive) return Status_Code;
+      Atlas_Height : Positive;
+      Mapped       : Boolean := False) return Status_Code;
 
    --  Append a fallback font to R's ordered font chain.
    --
@@ -243,10 +248,12 @@ package Textrender is
    --  monospace primary plus symbol/CJK fallbacks without the whole frame ever
    --  flipping to a proportional face.
    --
-   --  Returns Font_Load_Failed if Path cannot be loaded as a font.
+   --  Returns Font_Load_Failed if Path cannot be loaded as a font. Mapped is
+   --  as for Load_Font.
    function Add_Fallback_Font
-     (R    : in out Renderer;
-      Path : String) return Status_Code;
+     (R      : in out Renderer;
+      Path   : String;
+      Mapped : Boolean := False) return Status_Code;
 
    --  Reset R's internal state.
    --

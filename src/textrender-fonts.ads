@@ -408,6 +408,21 @@ package Textrender.Fonts is
       Path       : String;
       Face_Index : Natural) return Load_Result;
 
+   --  Load a font file without copying it: the host maps it into memory, so
+   --  only what is drawn from is read, programs with the same font open share
+   --  it, and the memory is the host's to take back. For a font installed on
+   --  the host, which is replaced whole; not for a file that may be cut short
+   --  or written over while the font is in use, as reading past a mapped
+   --  file's new end stops the program. Where the host cannot map it, the
+   --  file is read as Load reads it.
+   --
+   --  @param F The font, reset first.
+   --  @param Path A font path, perhaps ending in #N (Face_File).
+   --  @return As Load.
+   function Load_Mapped
+     (F    : in out Font;
+      Path : String) return Load_Result;
+
    --  Outlines
    --  --------
    --  A face draws with TrueType quadratic outlines (glyf) or, in an OpenType
@@ -897,6 +912,11 @@ private
    type Font_Buffer is array (Positive range <>) of Interfaces.Unsigned_8;
    type Font_Buffer_Access is access all Font_Buffer;
 
+   --  A mapped font file (Load_Mapped): Data reaches its bytes through the
+   --  bounds kept here.
+   type Font_Mapping;
+   type Font_Mapping_Access is access Font_Mapping;
+
    type Table_Info is record
       Found  : Boolean := False;
       Offset : Natural := 0;
@@ -1021,6 +1041,8 @@ private
       Bare_CFF : Boolean := False;
 
       Data : Font_Buffer_Access := null;
+      --  What Data views when the file is mapped; null when Data is a copy.
+      Mapping : Font_Mapping_Access := null;
 
       --  Where the sfnt offset table starts. Zero for a plain .ttf/.otf; for a .ttc
       --  collection (which begins with a "ttcf" header and a list of face offsets) it is

@@ -224,13 +224,16 @@ package body Textrender is
       Cell_Width   : Positive;
       Cell_Height  : Positive;
       Atlas_Width  : Positive;
-      Atlas_Height : Positive) return Status_Code
+      Atlas_Height : Positive;
+      Mapped       : Boolean := False) return Status_Code
    is
       Result : Textrender.Fonts.Load_Result;
    begin
       Reset (R);
 
-      Result := Textrender.Fonts.Load (R.State.Font, Path);
+      Result :=
+        (if Mapped then Textrender.Fonts.Load_Mapped (R.State.Font, Path)
+         else Textrender.Fonts.Load (R.State.Font, Path));
       R.State.Paths.Clear;
 
       if Result /= Textrender.Fonts.Loaded then
@@ -257,8 +260,9 @@ package body Textrender is
    -----------------------------
 
    function Add_Fallback_Font
-     (R    : in out Renderer;
-      Path : String) return Status_Code
+     (R      : in out Renderer;
+      Path   : String;
+      Mapped : Boolean := False) return Status_Code
    is
       New_Font : Textrender.Fonts.Font;
       Result   : Textrender.Fonts.Load_Result;
@@ -271,7 +275,8 @@ package body Textrender is
          return Font_Not_Loaded;
       end if;
 
-      Result := Textrender.Fonts.Load (New_Font, Path);
+      Result :=
+        (if Mapped then Textrender.Fonts.Load_Mapped (New_Font, Path) else Textrender.Fonts.Load (New_Font, Path));
 
       if Result /= Textrender.Fonts.Loaded then
          Textrender.Fonts.Reset (New_Font);

@@ -5,6 +5,12 @@ with Ada.Numerics;
 with Ada.Numerics.Elementary_Functions; use Ada.Numerics.Elementary_Functions;
 with Ada.Streams.Stream_IO;
 with Ada.Unchecked_Deallocation;
+with System;
+pragma Warnings (Off, "*is an internal GNAT unit*");
+pragma Warnings (Off, "*use of this unit is non-portable*");
+with System.Mmap;
+pragma Warnings (On, "*use of this unit is non-portable*");
+pragma Warnings (On, "*is an internal GNAT unit*");
 
 with Textrender.Fonts.CFF;
 with Textrender.Fonts.Mark_Attachment;
@@ -17,9 +23,59 @@ package body Textrender.Fonts is
    procedure Free is new Ada.Unchecked_Deallocation
      (Font_Buffer, Font_Buffer_Access);
 
+   type Array_Bounds is record
+      First : Positive := 1;
+      Last  : Natural := 0;
+   end record with Convention => C;
+
+   type Font_Mapping is record
+      Region : System.Mmap.Mapped_Region;
+      Bounds : aliased Array_Bounds;
+   end record;
+
+   procedure Free is new Ada.Unchecked_Deallocation
+     (Font_Mapping, Font_Mapping_Access);
+
+   --  An access to an unconstrained array as GNAT lays it out: where the
+   --  elements are and where the bounds are.
+   type Array_View is record
+      Elements : System.Address;
+      Bounds   : System.Address;
+   end record;
+
+   pragma Compile_Time_Error
+     (Font_Buffer_Access'Size /= Array_View'Size, "an access to an unconstrained array is not two addresses");
+
+   --  Data as the Size bytes mapped at Elements, its bounds kept in Mapping:
+   --  every index into it is then checked, as into a copy. Both are written
+   --  through overlays, which the compiler assumes may alias anything.
+   procedure View_Mapped
+     (Data     : out Font_Buffer_Access;
+      Mapping  : not null Font_Mapping_Access;
+      Elements : System.Address;
+      Size     : Positive)
+   is
+      Bounds : Array_Bounds with Import, Address => Mapping.Bounds'Address;
+      Result : aliased Font_Buffer_Access := null;
+      View   : Array_View with Import, Address => Result'Address;
+   begin
+      Bounds := (First => 1, Last => Size);
+      View := (Elements => Elements, Bounds => Mapping.Bounds'Address);
+      Data := Result;
+   end View_Mapped;
+
+   procedure Unmap (Mapping : in out Font_Mapping_Access) is
+   begin
+      System.Mmap.Free (Mapping.Region);
+      Free (Mapping);
+   end Unmap;
+
    procedure Reset (F : in out Font) is
    begin
-      if F.Data /= null then
+      if F.Mapping /= null then
+         F.Data := null;
+         Unmap (F.Mapping);
+      elsif F.Data /= null then
          Free (F.Data);
          F.Data := null;
       end if;
@@ -3542,5 +3598,44 @@ package body Textrender.Fonts is
          Reset (F);
          return Load_Failed;
    end Load;
+
+   function Load_Mapped
+     (F    : in out Font;
+      Path : String) return Load_Result
+   is
+      use type System.Mmap.Mapped_File;
+      use type System.Mmap.File_Size;
+      File : System.Mmap.Mapped_File;
+      Size : System.Mmap.File_Size;
+   begin
+      Reset (F);
+      if Path'Length = 0 then
+         return Invalid_Input;
+      end if;
+      File := System.Mmap.Open_Read_No_Exception (Face_File (Path));
+      if File = System.Mmap.Invalid_Mapped_File then
+         return Load_Failed;
+      end if;
+      Size := System.Mmap.Length (File);
+      if Size = 0 or else Size > System.Mmap.File_Size (Natural'Last / 2) then
+         System.Mmap.Close (File);
+         return Load_Failed;
+      end if;
+      F.Mapping := new Font_Mapping;
+      F.Mapping.Region := System.Mmap.Read (File);
+      --  The region outlives its file: a font keeps no file open.
+      System.Mmap.Close (File);
+      if System.Mmap.Last (F.Mapping.Region) /= Natural (Size) then
+         Reset (F);
+         return Load_Failed;
+      end if;
+      View_Mapped (F.Data, F.Mapping, System.Mmap.Data (F.Mapping.Region).all'Address, Natural (Size));
+      return Finish_Load (F, Face_Index (Path));
+   exception
+      when others =>
+         System.Mmap.Close (File);
+         Reset (F);
+         return Load_Failed;
+   end Load_Mapped;
 
 end Textrender.Fonts;

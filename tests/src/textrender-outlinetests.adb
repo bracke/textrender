@@ -420,6 +420,55 @@ package body Textrender.OutlineTests is
       end if;
    end Test_Face_Descriptions;
 
+   --  A font mapped from its file answers and draws as one read into memory
+   --  does, is refused as it is, and can be loaded over and over.
+   procedure Test_Mapped_Fonts (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+
+      procedure Check (Path : String) is
+         Copied, Mapped : Font;
+         Result : constant Load_Result := Load (Copied, Path);
+      begin
+         Assert (Load_Mapped (Mapped, Path) = Result, Path & " loads mapped as it loads read: " & Result'Image);
+         if Result = Loaded then
+            for Glyph in 0 .. 40 loop
+               Assert (Summary (Mapped, Glyph) = Summary (Copied, Glyph)
+                       and then Advance_Width (Mapped, Glyph) = Advance_Width (Copied, Glyph),
+                       Path & ": the same glyph" & Glyph'Image);
+            end loop;
+         end if;
+         --  Loading anew, either way, lets the mapping go.
+         Assert (Load_Mapped (Mapped, Path) = Result, Path & " loads mapped again");
+         Assert (Load (Mapped, Path) = Result, Path & " is read over a mapped one");
+         Reset (Mapped);
+         Assert (not Loaded (Mapped), "a font reset holds nothing");
+         Reset (Copied);
+      end Check;
+
+      R : Renderer;
+      M : Glyph_Metric;
+   begin
+      Check (CFF2_Font);
+      Check (Seac_Font);
+      Check (CID_Font);
+      Check (Hostile_Font);
+      Check (Collection_Font);
+      Check (Collection_Font & "#2");
+      Check (Collection_Font & "#9");
+      Check (Fonts_Dir & "ImagelibTruncated10.otf");
+      Check (Fonts_Dir & "ImagelibTruncated50.otf");
+      Check (Fonts_Dir & "ImagelibTruncated90.otf");
+      Check (Fonts_Dir & "DejaVuMathTeXGyre.ttf");
+      Check (Fonts_Dir & "NOTICE");
+      Check (Fonts_Dir & "missing.otf");
+      Check ("");
+      Assert (Load_Font (R, Seac_Font, Pixel_Size => 32, Cell_Width => 32, Cell_Height => 40, Atlas_Width => 128,
+                         Atlas_Height => 128, Mapped => True) = Success
+              and then Add_Fallback_Font (R, Fonts_Dir & "DejaVuMathTeXGyre.ttf", Mapped => True) = Success,
+              "a renderer maps its faces");
+      Assert (Get_Glyph (R, 16#222B#, M) = Success and then M.W > 0, "it draws from a mapped fallback");
+   end Test_Mapped_Fonts;
+
    overriding
    procedure Register_Tests
      (T : in out Textrender_Outline_Case) is
@@ -428,6 +477,8 @@ package body Textrender.OutlineTests is
         (T, Test_Face_Descriptions'Access, "Describe reads a face's names and pitch, and refuses what is not a font");
       AUnit.Test_Cases.Registration.Register_Routine
         (T, Test_CFF_Fonts_Load_And_Rasterize'Access, "CFF and CFF2 fonts load and rasterize");
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T, Test_Mapped_Fonts'Access, "a font mapped from its file is the font read from it");
       AUnit.Test_Cases.Registration.Register_Routine
         (T, Test_Seac_Accent'Access, "a seac glyph draws its accent above its base");
       AUnit.Test_Cases.Registration.Register_Routine
