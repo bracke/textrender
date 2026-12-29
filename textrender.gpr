@@ -11,51 +11,17 @@ project Textrender is
       when others    => null;
    end case;
 
-   type Hint_Backend is ("portable", "freetype");
-   Backend : Hint_Backend := external ("TEXTRENDER_HINTS", "portable");
-   Hint_Dir := "src-portable/";
-   case Backend is
-      when "freetype" =>
-         Hint_Dir := "src-native/";
-         for Languages use ("Ada", "C");
-      when "portable" => null;
-   end case;
-
-   for Source_Dirs use ("src/", Host_Dir, Hint_Dir, "config/");
-   case Backend is
-      when "portable" =>
-         for Library_Dir use "lib";
-         for Object_Dir use "obj/" & Textrender_Config.Build_Profile;
-      when "freetype" =>
-         for Library_Dir use "lib/freetype";
-         for Object_Dir use "obj/" & Textrender_Config.Build_Profile & "-freetype";
-   end case;
+   for Source_Dirs use ("src/", Host_Dir, "config/");
+   for Object_Dir use "obj/" & Textrender_Config.Build_Profile;
    for Create_Missing_Dirs use "True";
+   for Library_Dir use "lib";
 
    type Library_Type_Type is ("relocatable", "static", "static-pic");
    Library_Type : Library_Type_Type :=
      external ("TEXTRENDER_LIBRARY_TYPE", external ("LIBRARY_TYPE", "static"));
    for Library_Kind use Library_Type;
-   case Library_Type is
-      when "relocatable" =>
-         case Backend is
-            when "freetype" =>
-               for Library_Options use ("-lfreetype");
-            when "portable" => null;
-         end case;
-      when others => null;
-   end case;
-
-   package Linker is
-      case Backend is
-         when "freetype" =>
-            for Linker_Options use ("-lfreetype");
-         when "portable" => null;
-      end case;
-   end Linker;
 
    package Compiler is
-      for Default_Switches ("C") use ("-I" & external ("FREETYPE_INCLUDE", "/usr/include/freetype2"));
       for Default_Switches ("Ada") use Textrender_Config.Ada_Compiler_Switches & ("-gnat2022", "-gnatyM120", "-gnatX");
    end Compiler;
 

@@ -1,5 +1,4 @@
 with Textrender.Quality;
-with Textrender.Fonts.Native;
 with Ada.Numerics.Elementary_Functions; use Ada.Numerics.Elementary_Functions;
 with Textrender.Fonts; use Textrender.Fonts;
 with Textrender.Atlases;
@@ -198,8 +197,6 @@ package body Textrender is
    -----------------------------
    --  Rendering options
    -----------------------------
-
-   function Native_Hinting_Available return Boolean is (Fonts.Native.Available);
 
    function LCD_Pixels (R : Renderer) return access constant Alpha_Buffer is (R.State.LCD);
 

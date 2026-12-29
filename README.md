@@ -89,6 +89,9 @@ text shaping externally.
 
 ## Rendering quality
 
+Textrender parses fonts, fits outlines and rasterizes text entirely in Ada.
+It needs no external font engine.
+
 The default `Classic` mode preserves the existing 8×8 grayscale rasterizer
 and metrics. To opt in on a renderer, before or after loading a font, use
 
@@ -123,23 +126,6 @@ Options survive reset and font loads. Changing options clears the outline
 atlas, increments its generation when loaded and invalidates earlier metrics.
 The separate colour image sheet is unaffected.
 
-### Optional native TrueType hinting
-
-The default build needs no FreeType. To enable the font's own TrueType
-instructions, install the FreeType development headers and library and
-set `TEXTRENDER_HINTS=freetype` when building the application. Set
-`FREETYPE_INCLUDE` to the directory containing `ft2build.h` if it differs
-from `/usr/include/freetype2`. This build also uses a C compiler.
-
-```ada
-R.Set_Rendering_Options ((Mode => Enhanced, Hinting => Native_Hint, others => <>));
-```
-
-`Native_Hinting_Available` reports whether the backend was compiled in.
-Native hinting uses FreeType to obtain a hinted outline on cache misses.
-Missing backend, unsupported outlines and native load failures fall back
-to the Ada auto-hinter. Use `Auto_Hint` to avoid running font bytecode.
-
 ### Visual comparison
 
 From `tests/`, build the comparison tool and pass a monospaced font path.
@@ -167,9 +153,8 @@ All other rows use Guikit's corrected pixel snapping. An integer glyph width
 must reach the screen unchanged, since adding 0.5 before Ada's integer
 conversion stretches the quad by a pixel with nearest-neighbour sampling.
 
-Select a row by setting `FILES_TEXT_RENDERING` to `classic`, `enhanced`,
-`native` or `dark` when starting Files. Native uses the FreeType build
-above. Dark uses Enhanced with gamma 0.75 to reduce partial coverage
+Select a row by setting `FILES_TEXT_RENDERING` to `classic`, `enhanced`
+or `dark` when starting Files. Dark uses Enhanced with gamma 0.75 to reduce partial coverage
 when blending light text over a dark background in linear light.
 
 To compare the two portable renderers without a window, run from `tests/`

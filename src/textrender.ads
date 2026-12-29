@@ -205,7 +205,7 @@ package Textrender is
    type Renderer is tagged limited private;
 
    type Rendering_Mode is (Classic, Enhanced);
-   type Hinting_Mode is (Unhinted, Auto_Hint, Native_Hint);
+   type Hinting_Mode is (Unhinted, Auto_Hint);
    type Stripe_Order is (Grayscale, RGB, BGR);
    type Rendering_Options is record
       Mode      : Rendering_Mode := Classic;
@@ -217,11 +217,10 @@ package Textrender is
 
    --  Classic ignores all other fields. Enhanced applies coverage ** (1 / Gamma).
    --  Darkening weights the strongest adjacent coverage, fading to zero
-   --  at 24 pixels. Native_Hint falls back to Auto_Hint when unavailable.
+   --  at 24 pixels.
    --  Options survive Load_Font and Reset. Changing them empties a loaded
    --  alpha atlas and invalidates cached metrics (see Atlas_Generation).
    procedure Set_Rendering_Options (R : in out Renderer; Options : Rendering_Options);
-   function Native_Hinting_Available return Boolean;
 
    --  Three interleaved coverage bytes per pixel in R,G,B order, or null
    --  outside enhanced LCD mode. Same coordinates and lifetime as Atlas_Pixels.

@@ -1,7 +1,6 @@
 with Ada.Unchecked_Deallocation;
 with Ada.Containers.Vectors;
 with Ada.Numerics.Long_Elementary_Functions;
-with Textrender.Fonts.Native;
 
 package body Textrender.Quality is
    use Fonts;
@@ -90,7 +89,6 @@ package body Textrender.Quality is
          Work := Work + Amount;
       end Charge;
 
-      Native_Path : Boolean := False;
       Lower, Upper : Real := 0.0;
 
       function Height_Of (C : Character) return Real is
@@ -108,7 +106,7 @@ package body Textrender.Quality is
       function Fit (Y : Real) return Real is
          Z : Real := Y;
       begin
-         if Options.Hinting = Unhinted or else Strength = 0.0 or else Native_Path then
+         if Options.Hinting = Unhinted or else Strength = 0.0 then
             return Y;
          end if;
          if Lower >= 2.0 and then Upper >= Lower + 1.0 then
@@ -138,12 +136,11 @@ package body Textrender.Quality is
       end Fit;
 
       function Map (P : Point) return Point is
-         Factor : constant Real := (if Native_Path then 1.0 else Scale);
-         Y : constant Real := Fit (P.Y * Factor);
+         Y : constant Real := Fit (P.Y * Scale);
          Offset : constant Real :=
-           (if Native_Path then 0.0 else (Real (G.Left_Side_Bearing) - Real (G.Bounds.X_Min)) * Scale);
+           (Real (G.Left_Side_Bearing) - Real (G.Bounds.X_Min)) * Scale;
       begin
-         return (P.X * Factor + Offset + Real (Slant) * Y, -Y);
+         return (P.X * Scale + Offset + Real (Slant) * Y, -Y);
       end Map;
 
       procedure Line (A, B : Point) is
@@ -485,26 +482,20 @@ package body Textrender.Quality is
       Margin : constant Natural := (if Channels = 3 then 2 elsif Spread > 0.0 then 1 else 0);
    begin
       M := (X | Y | W | H => 0, Advance_X => Float (Real (G.Advance_X) * Scale), others => 0.0);
-      if Options.Hinting = Native_Hint and then Native.Available then
-         Native_Path := True;
-         Native_Path := Native.Outline (F, G.Glyph_Index, Size, Emit'Access);
+      if Options.Hinting = Auto_Hint and then Strength > 0.0 then
+         Lower := Height_Of ('x');
+         Upper := Height_Of ('H');
       end if;
-      if not Native_Path then
-         if Options.Hinting /= Unhinted and then Strength > 0.0 then
-            Lower := Height_Of ('x');
-            Upper := Height_Of ('H');
-         end if;
-         Glyph_Outline (F, G.Glyph_Index, Budget, Emit'Access, Status);
-         if Status /= Outline_Complete then
-            return Rasterize_Failed;
-         end if;
+      Glyph_Outline (F, G.Glyph_Index, Budget, Emit'Access, Status);
+      if Status /= Outline_Complete then
+         return Rasterize_Failed;
       end if;
       Line (Pen, Start);
       if Path.Is_Empty then
          return Success;
       end if;
       if Strength > 0.0 and then Slant = 0.0 and then Channels = 1
-        and then Options.Hinting /= Unhinted and then not Native_Path
+        and then Options.Hinting /= Unhinted
       then
          Fit_Stems (Horizontal, Across_X => False);
          Fit_Stems (Vertical, Across_X => True);

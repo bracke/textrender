@@ -5,7 +5,6 @@ with Ada.Environment_Variables;
 with Ada.Strings.Unbounded;
 
 with Textrender.Fonts;
-with Textrender.Fonts.Native;
 
 package body Textrender.BasicTests is
 
@@ -898,29 +897,11 @@ package body Textrender.BasicTests is
       Opt.Darkening := 0.1;
       Face.Set_Rendering_Options (Opt);
       Assert (Face.Get_Glyph (79, B) = Success and then Sum > Initial, "darkening");
-      if Native_Hinting_Available and then Ada.Directories.Simple_Name (Font_Path) = "DejaVuSansMono.ttf" then
-         declare
-            F : Fonts.Font;
-            Count : Natural := 0;
-            procedure Emit (S : Fonts.Outline_Segment) is
-               pragma Unreferenced (S);
-            begin
-               Count := Count + 1;
-            end Emit;
-         begin
-            Assert (Fonts.Load (F, Font_Path) = Fonts.Loaded, "native face");
-            Assert (Fonts.Native.Outline (F, Face.Glyph_Index_For (79), 13, Emit'Access)
-                    and then Count > 0, "native outline emitted");
-            Fonts.Reset (F);
-         end;
-      end if;
-      Initial := Sum;
-      Opt.Hinting := Native_Hint;
+      Opt.Hinting := Unhinted;
       Face.Set_Rendering_Options (Opt);
-      Assert (Face.Get_Glyph (79, B) = Success and then Sum > 0, "native hinting or fallback");
-      if not Native_Hinting_Available then
-         Assert (Sum = Initial, "portable native fallback matches auto hinting");
-      end if;
+      Assert (Face.Get_Glyph (79, B) = Success and then Sum > 0, "unhinted outline");
+      Opt.Hinting := Auto_Hint;
+      Face.Set_Rendering_Options (Opt);
       Assert (Face.Load_Font ("fixtures/fonts/ImagelibCFF2Test.otf", 18, 12, 22, 128, 128) = Success
               and then Face.Get_Glyph (79, A) = Success and then Sum > 0, "cubic O");
       Assert (Ada.Strings.Unbounded.Length (Wrong) = 0, "Enhanced checksums" &
