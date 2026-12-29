@@ -3275,6 +3275,7 @@ package body Textrender.Fonts is
          end if;
 
          F.Sfnt_Base := U32 (F, 12 + 4 * Face_Index);
+         F.Collection_Index := Face_Index;
       elsif Face_Index > 0 then
          --  A single font has only face 0.
          Reset (F);

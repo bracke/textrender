@@ -5,6 +5,7 @@ with Ada.Environment_Variables;
 with Ada.Strings.Unbounded;
 
 with Textrender.Fonts;
+with Textrender.Fonts.Native;
 
 package body Textrender.BasicTests is
 
@@ -789,6 +790,142 @@ package body Textrender.BasicTests is
       Assert (M1.U1 = M2.U1, "Cached glyph U1 should match");
       Assert (M1.V1 = M2.V1, "Cached glyph V1 should match");
    end Test_Glyph_Cache_Does_Not_Rewrite_Atlas;
+
+   procedure Test_Enhanced (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Face : Renderer;
+      A, B : Glyph_Metric;
+      Opt : Rendering_Options := (Mode => Enhanced, others => <>);
+      Sizes : constant array (Positive range <>) of Positive := [9, 11, 12, 14, 16, 24, 48];
+      Expected : constant array (Sizes'Range) of Natural :=
+        [316_817_080, 414_253_634, 581_322_125, 816_686_531, 331_227_349, 788_034_970, 210_293_185];
+      Wrong : Ada.Strings.Unbounded.Unbounded_String;
+      Generation, Initial : Natural;
+      function Sum return Natural is
+         Total : Natural := 0;
+      begin
+         for V of Face.Atlas_Pixels.all loop
+            Total := Total + Natural (V);
+         end loop;
+         return Total;
+      end Sum;
+   begin
+      Face.Set_Rendering_Options (Opt);
+      for I in Sizes'Range loop
+         declare
+            Digest : Long_Long_Integer := 0;
+         begin
+            Assert (Face.Load_Font (Font_Path, Sizes (I), 32, 64, 512, 512) = Success, "load for enhanced");
+            for Style in Font_Style loop
+               for C in 33 .. 126 loop
+                  Assert (Face.Get_Glyph (C, A, Style) = Success, "enhanced ASCII" & C'Image);
+                  Assert (A.Bearing_X = Float'Floor (A.Bearing_X) and then A.Bearing_Y = Float'Floor (A.Bearing_Y),
+                          "integer bearings");
+               end loop;
+            end loop;
+            for V of Face.Atlas_Pixels.all loop
+               Digest := (Digest * 31 + Long_Long_Integer (V)) mod 1_000_000_007;
+            end loop;
+            if Ada.Directories.Simple_Name (Font_Path) = "DejaVuSansMono.ttf"
+              and then Natural (Digest) /= Expected (I)
+            then
+               Ada.Strings.Unbounded.Append (Wrong, Digest'Image);
+            end if;
+         end;
+      end loop;
+
+      Assert (Face.Load_Font (Font_Path, 13, 8, 18, 32, 8) = Success, "small atlas");
+      Face.Set_Atlas_Growth (128);
+      Opt.Stripes := RGB;
+      Face.Set_Rendering_Options (Opt);
+      Assert (Face.Get_Glyph (65, A) = Success, "RGB glyph");
+      Generation := Face.Atlas_Generation;
+      Face.Clear_Atlas_Dirty;
+      Face.Set_Rendering_Options (Opt);
+      Assert (not Face.Atlas_Dirty and then Face.Atlas_Generation = Generation, "unchanged options keep cache");
+      declare
+         Original : constant Alpha_Buffer := Face.LCD_Pixels.all;
+         Different : Boolean := False;
+      begin
+         for C in 66 .. 71 loop
+            Assert (Face.Get_Glyph (C, B) = Success, "grow LCD atlas");
+         end loop;
+         Assert (Face.LCD_Pixels'Length = Face.Atlas_Pixels'Length * 3 and then
+                 Face.LCD_Pixels'Length > Original'Length, "LCD size after growth");
+         for J in 0 .. A.H - 1 loop
+            for I in 0 .. A.W * 3 - 1 loop
+               declare
+                  K : constant Natural := ((A.Y + J) * Face.Atlas_Width + A.X) * 3 + I;
+               begin
+                  Assert (Face.LCD_Pixels (K) = Original (K), "LCD content after growth");
+               end;
+            end loop;
+         end loop;
+         Opt.Stripes := BGR;
+         Face.Set_Rendering_Options (Opt);
+         Assert (Face.Atlas_Generation /= Generation and then Face.Atlas_Dirty and then Sum = 0, "options invalidate");
+         Assert (Face.Get_Glyph_By_Index (Face.Glyph_Index_For (65), B) = Success, "indexed LCD");
+         for I in 0 .. Original'Length / 3 - 1 loop
+            Different := Different or else Original (3 * I) /= Original (3 * I + 2);
+            for C in 0 .. 2 loop
+               Assert (Face.LCD_Pixels (3 * I + C) = Original (3 * I + 2 - C), "stripe order");
+            end loop;
+         end loop;
+         Assert (Different, "distinct subpixels");
+      end;
+      Generation := Face.Atlas_Generation;
+      Face.Set_Atlas_Eviction (True);
+      for C in 33 .. 126 loop
+         Assert (Face.Get_Glyph (C, B) = Success, "evict LCD atlas");
+         exit when Face.Atlas_Generation /= Generation;
+      end loop;
+      Assert (Face.Atlas_Generation /= Generation, "LCD eviction took place");
+      for I in Face.LCD_Pixels'Range loop
+         if I / 3 / Face.Atlas_Width not in B.Y .. B.Y + B.H - 1
+           or else I / 3 mod Face.Atlas_Width not in B.X .. B.X + B.W - 1
+         then
+            Assert (Face.LCD_Pixels (I) = 0, "no stale stripes after eviction");
+         end if;
+      end loop;
+      Opt := (Mode => Enhanced, Gamma => 1.0, Darkening => 0.0, others => <>);
+      Face.Set_Rendering_Options (Opt);
+      Assert (Face.LCD_Pixels = null and then Face.Get_Glyph (79, A) = Success, "gray");
+      Initial := Sum;
+      Opt.Gamma := 1.3;
+      Face.Set_Rendering_Options (Opt);
+      Assert (Face.Get_Glyph (79, B) = Success and then Sum > Initial, "gamma increases partial coverage");
+      Initial := Sum;
+      Opt.Darkening := 0.1;
+      Face.Set_Rendering_Options (Opt);
+      Assert (Face.Get_Glyph (79, B) = Success and then Sum > Initial, "darkening");
+      if Native_Hinting_Available and then Ada.Directories.Simple_Name (Font_Path) = "DejaVuSansMono.ttf" then
+         declare
+            F : Fonts.Font;
+            Count : Natural := 0;
+            procedure Emit (S : Fonts.Outline_Segment) is
+               pragma Unreferenced (S);
+            begin
+               Count := Count + 1;
+            end Emit;
+         begin
+            Assert (Fonts.Load (F, Font_Path) = Fonts.Loaded, "native face");
+            Assert (Fonts.Native.Outline (F, Face.Glyph_Index_For (79), 13, Emit'Access)
+                    and then Count > 0, "native outline emitted");
+            Fonts.Reset (F);
+         end;
+      end if;
+      Initial := Sum;
+      Opt.Hinting := Native_Hint;
+      Face.Set_Rendering_Options (Opt);
+      Assert (Face.Get_Glyph (79, B) = Success and then Sum > 0, "native hinting or fallback");
+      if not Native_Hinting_Available then
+         Assert (Sum = Initial, "portable native fallback matches auto hinting");
+      end if;
+      Assert (Face.Load_Font ("fixtures/fonts/ImagelibCFF2Test.otf", 18, 12, 22, 128, 128) = Success
+              and then Face.Get_Glyph (79, A) = Success and then Sum > 0, "cubic O");
+      Assert (Ada.Strings.Unbounded.Length (Wrong) = 0, "Enhanced checksums" &
+              Ada.Strings.Unbounded.To_String (Wrong));
+   end Test_Enhanced;
 
    --  The rasterizer's coverage, pixel for pixel: every printable ASCII glyph at four sizes, upright and
    --  oblique, summed in order so a pixel moved is a pixel changed. The sums are the rasterizer's own, recorded
@@ -2147,6 +2284,8 @@ package body Textrender.BasicTests is
         (T,
          Test_Rasterized_Coverage_Pinned'Access,
          "Rasterized Coverage Pinned");
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T, Test_Enhanced'Access, "Enhanced rendering");
 
    end Register_Tests;
 

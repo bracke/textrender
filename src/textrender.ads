@@ -33,7 +33,7 @@
 --
 --  Placement is baseline-based:
 --
---     Baseline_Y = Cell_Y + Ascent
+--     Baseline_Y = Cell_Y + Baseline_In_Cell (R)
 --     Glyph_X    = Cell_X + Bearing_X
 --     Glyph_Y    = Baseline_Y - Bearing_Y
 --
@@ -43,7 +43,7 @@
 --  - TrueType outlines (glyf/loca)
 --  - CFF and CFF2 outlines (OpenType .otf): Type 2 charstrings with
 --    subroutines, CID-keyed fonts, seac accents, and a CFF2 variable font
---    at its default instance; hints are ignored
+--    at its default instance; the default renderer ignores hints
 --  - Every face of a .ttc/.otc collection (Textrender.Fonts.Load with a
 --    face index, Face_Count)
 --  - A glyph's outline as path segments in font units
@@ -84,8 +84,6 @@
 --  - Shaping (GSUB beyond the single substitutions of vertical forms), or
 --    GPOS positioning beyond pair kerning, mark and cursive attachment
 --  - Variable font instances other than the default
---  - Hinting bytecode and CFF hints
---  - Subpixel (LCD) rendering
 --  - Complex text layout
 --
 --  Unsupported emoji are rendered via the normal fallback glyph mechanism.
@@ -206,6 +204,29 @@ package Textrender is
    --  State is released automatically when the Renderer goes out of scope.
    type Renderer is tagged limited private;
 
+   type Rendering_Mode is (Classic, Enhanced);
+   type Hinting_Mode is (Unhinted, Auto_Hint, Native_Hint);
+   type Stripe_Order is (Grayscale, RGB, BGR);
+   type Rendering_Options is record
+      Mode      : Rendering_Mode := Classic;
+      Hinting   : Hinting_Mode := Auto_Hint;
+      Stripes   : Stripe_Order := Grayscale;
+      Gamma     : Float range 0.5 .. 3.0 := 1.15;
+      Darkening : Float range 0.0 .. 1.0 := 0.0;
+   end record;
+
+   --  Classic ignores all other fields. Enhanced applies coverage ** (1 / Gamma).
+   --  Darkening weights the strongest adjacent coverage, fading to zero
+   --  at 24 pixels. Native_Hint falls back to Auto_Hint when unavailable.
+   --  Options survive Load_Font and Reset. Changing them empties a loaded
+   --  alpha atlas and invalidates cached metrics (see Atlas_Generation).
+   procedure Set_Rendering_Options (R : in out Renderer; Options : Rendering_Options);
+   function Native_Hinting_Available return Boolean;
+
+   --  Three interleaved coverage bytes per pixel in R,G,B order, or null
+   --  outside enhanced LCD mode. Same coordinates and lifetime as Atlas_Pixels.
+   function LCD_Pixels (R : Renderer) return access constant Alpha_Buffer;
+
    --  Load a TrueType or OpenType font and initialize the glyph atlas for R.
    --
    --  Path must refer to a supported font file: TrueType or CFF/CFF2
@@ -279,7 +300,7 @@ package Textrender is
    --  its row whatever the font -- a font's ascent and descent differ too much
    --  from font to font to centre by. The baseline stays high enough for the
    --  descenders to end inside the cell, and low enough for the capitals to
-   --  start inside it.
+   --  start inside it. Enhanced rounds the resulting baseline to a pixel.
    --
    --  @param R The renderer, with its font and cell height.
    --  @return The baseline's distance below the cell's top, in pixels.
@@ -328,9 +349,9 @@ package Textrender is
 
    --  How far C's glyph is inked above and below the baseline, in pixels at
    --  the renderer's pixel size, from the font of the chain that draws it:
-   --  the outline's own bounds, where Get_Glyph's Bearing_Y and H are the
-   --  font's line for every glyph. Glyph_Missing where no font maps C; an
-   --  empty glyph (a space) has Up = Down = 0.
+   --  the original outline bounds before hinting and filtering. Get_Glyph
+   --  uses line extents in Classic and a cropped rectangle in Enhanced.
+   --  Returns Glyph_Missing where no font maps C. A space has Up = Down = 0.
    function Glyph_Ink
      (R    : Renderer;
       C    : Codepoint;
@@ -384,7 +405,7 @@ package Textrender is
    --  again when it changes. Off unless asked for.
    procedure Set_Atlas_Eviction (R : in out Renderer; Enabled : Boolean);
 
-   --  How many times R's atlas has been emptied to make room; it wraps.
+   --  Counts evictions and rendering option changes on a loaded atlas. Wraps.
    function Atlas_Generation (R : Renderer) return Natural;
 
    --  Read-only access to R's atlas alpha buffer.
@@ -393,7 +414,7 @@ package Textrender is
    --
    --     Index = Y * Atlas_Width + X
    --
-   --  The returned access value is invalidated by Load_Font and Reset.
+   --  Reacquire after Load_Font, Reset, atlas growth or rendering option changes.
    function Atlas_Pixels (R : Renderer) return access constant Alpha_Buffer;
 
    --  Return True if Get_Glyph has modified R's atlas since the last clear.

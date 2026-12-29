@@ -1035,6 +1035,7 @@ private
    end record;
 
    type Font is record
+      Collection_Index : Natural := 0;
       Is_Loaded : Boolean := False;
 
       --  Loaded by Load_CFF: no sfnt tables at all.

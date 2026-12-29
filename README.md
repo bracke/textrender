@@ -87,6 +87,101 @@ The public API supports both Unicode codepoint lookup (`Get_Glyph`) and direct
 primary-font glyph-index lookup (`Get_Glyph_By_Index`) for callers that perform
 text shaping externally.
 
+## Rendering quality
+
+The default `Classic` mode preserves the existing 8×8 grayscale rasterizer
+and metrics. To opt in on a renderer, before or after loading a font, use
+
+```ada
+R.Set_Rendering_Options ((Mode => Enhanced, others => <>));
+```
+
+`Enhanced` flattens curves adaptively in pixel space, integrates nonzero
+winding spans over each pixel, and includes fractional side bearings in
+the mask. Draw the returned rectangle at its original size. Use integer
+cell origins with `Place_Glyph_In_Cell` for pixel-aligned text. The bitmap
+is cropped to the glyph with room for filtering, so bearings and rectangle
+sizes can differ from Classic. The grid advance stays the same.
+
+* `Auto_Hint` aligns the baseline and adjusts vertical coordinates using
+  the face's x and H heights. It reduces overshoot at those heights and
+  the baseline. For upright grayscale text it matches opposing edges,
+  centres narrow horizontal and vertical strokes and adjusts their widths
+  together. Grid fitting and darkening fade out between 14 and 24 pixels. `Unhinted` leaves the outline coordinates alone.
+* `Gamma` defaults to 1.15. Values above 1 increase partial coverage.
+  `Darkening` blends in neighbouring ink at small sizes. It defaults to 0.0.
+  Use 1.0 and 0.0 respectively for unadjusted coverage.
+* `Stripes => RGB` or `BGR` enables filtered horizontal subpixel rendering.
+  `LCD_Pixels` holds three coverage bytes per pixel in red, green, blue
+  order for either physical stripe order. Blend each channel separately
+  against a known opaque background at 1:1 scale. Use grayscale for
+  rotated, scaled, transparent or unknown display targets. `Atlas_Pixels`
+  still provides a grayscale mask. Both buffers share dirty flags, atlas
+  dimensions and coordinates. Reacquire them after growth or option changes.
+
+Options survive reset and font loads. Changing options clears the outline
+atlas, increments its generation when loaded and invalidates earlier metrics.
+The separate colour image sheet is unaffected.
+
+### Optional native TrueType hinting
+
+The default build needs no FreeType. To enable the font's own TrueType
+instructions, install the FreeType development headers and library and
+set `TEXTRENDER_HINTS=freetype` when building the application. Set
+`FREETYPE_INCLUDE` to the directory containing `ft2build.h` if it differs
+from `/usr/include/freetype2`. This build also uses a C compiler.
+
+```ada
+R.Set_Rendering_Options ((Mode => Enhanced, Hinting => Native_Hint, others => <>));
+```
+
+`Native_Hinting_Available` reports whether the backend was compiled in.
+Native hinting uses FreeType to obtain a hinted outline on cache misses.
+Missing backend, unsupported outlines and native load failures fall back
+to the Ada auto-hinter. Use `Auto_Hint` to avoid running font bytecode.
+
+### Visual comparison
+
+From `tests/`, build the comparison tool and pass a monospaced font path.
+
+```sh
+alr exec -- gprbuild -P tests.gpr compare_quality.adb
+./bin/compare_quality /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf > comparison.pgm
+```
+
+The left column shows Classic and the right shows Enhanced at the same
+size and cell spacing. View at 100% zoom for editor text on light and dark
+backgrounds. The bottom rows show individual pixels enlarged five times.
+Regression tests cover upright and italic ASCII at 9, 11, 12, 14, 16, 24
+and 48 px on DejaVu Sans Mono.
+
+![DejaVu Sans Mono, Classic on the left and Enhanced on the right](tests/quality-comparison.png)
+
+### Files on Vulkan
+
+The [Files comparison](tests/files-vulkan.png) shows Noto Sans Mono at
+13 px in 8 × 16 cells on the dark theme. These rows are cropped from Files
+windows on Mesa Lavapipe at 100% scale. The lower section enlarges the
+same pixels five times. The first row uses the previous Files executable.
+All other rows use Guikit's corrected pixel snapping. An integer glyph width
+must reach the screen unchanged, since adding 0.5 before Ada's integer
+conversion stretches the quad by a pixel with nearest-neighbour sampling.
+
+Select a row by setting `FILES_TEXT_RENDERING` to `classic`, `enhanced`,
+`native` or `dark` when starting Files. Native uses the FreeType build
+above. Dark uses Enhanced with gamma 0.75 to reduce partial coverage
+when blending light text over a dark background in linear light.
+
+To compare the two portable renderers without a window, run from `tests/`
+
+```sh
+alr exec -- gprbuild -P tests.gpr compare_files.adb
+./bin/compare_files > files.ppm
+```
+
+This [standalone preview](tests/files-comparison.png) uses rounded palette
+bytes, linear-light blending and the same grid at 13 and 16 px.
+
 ## Toolchain
 
 Textrender must be built and validated with Alire GNAT 15. The root and tests

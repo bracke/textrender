@@ -1,3 +1,5 @@
+with Textrender.Quality;
+with Textrender.Fonts.Native;
 with Ada.Numerics.Elementary_Functions; use Ada.Numerics.Elementary_Functions;
 with Textrender.Fonts; use Textrender.Fonts;
 with Textrender.Atlases;
@@ -70,7 +72,12 @@ package body Textrender is
 
    package Path_Vectors is new Ada.Containers.Vectors (Positive, Unbounded_String);
 
+   type Mask_Access is access all Alpha_Buffer;
+   procedure Free_Mask is new Ada.Unchecked_Deallocation (Alpha_Buffer, Mask_Access);
+
    type Renderer_State is record
+      Options : Rendering_Options;
+      LCD     : Mask_Access;
       Font          : Textrender.Fonts.Font;
       Fallbacks     : Font_Vectors.Vector;
       --  The files the primary font (first) and each fallback were loaded from.
@@ -178,6 +185,7 @@ package body Textrender is
          Textrender.Fonts.Reset (R.State.Font);
          Reset_Fallbacks (R.State.all);
          Textrender.Atlases.Reset (R.State.Atlas);
+         Free_Mask (R.State.LCD);
          R.State.Cache.Clear;
          R.State.Italic_Cache.Clear;
          R.State.Glyph_Index_Cache.Clear;
@@ -188,8 +196,53 @@ package body Textrender is
    end Finalize;
 
    -----------------------------
-   --  Reset
+   --  Rendering options
    -----------------------------
+
+   function Native_Hinting_Available return Boolean is (Fonts.Native.Available);
+
+   function LCD_Pixels (R : Renderer) return access constant Alpha_Buffer is (R.State.LCD);
+
+   procedure Resize_Mask (R : in out Renderer) is
+      Old : Mask_Access := R.State.LCD;
+   begin
+      if R.State.Options.Mode = Enhanced and then R.State.Options.Stripes /= Grayscale then
+         R.State.LCD := new Alpha_Buffer'(0 .. 3 * R.Atlas_Width * R.Atlas_Height - 1 => 0);
+         if Old /= null then
+            R.State.LCD (Old'Range) := Old.all;
+         end if;
+      else
+         R.State.LCD := null;
+      end if;
+      Free_Mask (Old);
+   end Resize_Mask;
+
+   procedure Invalidate (R : in out Renderer) is
+      S : Renderer_State renames R.State.all;
+   begin
+      Atlases.Empty (S.Atlas);
+      if S.LCD /= null then
+         S.LCD.all := [others => 0];
+      end if;
+      S.Cache.Clear;
+      S.Italic_Cache.Clear;
+      S.Glyph_Index_Cache.Clear;
+      S.Italic_Glyph_Index_Cache.Clear;
+      S.Atlas_Generation_V := (if S.Atlas_Generation_V = Natural'Last then 0 else S.Atlas_Generation_V + 1);
+      S.Atlas_Dirty_V := True;
+   end Invalidate;
+
+   procedure Set_Rendering_Options (R : in out Renderer; Options : Rendering_Options) is
+   begin
+      if Options /= R.State.Options then
+         R.State.Options := Options;
+         if Fonts.Loaded (R.State.Font) then
+            Invalidate (R);
+            Free_Mask (R.State.LCD);
+            Resize_Mask (R);
+         end if;
+      end if;
+   end Set_Rendering_Options;
 
    procedure Reset (R : in out Renderer) is
    begin
@@ -199,6 +252,7 @@ package body Textrender is
       Reset_Fallbacks (R.State.all);
       R.State.Paths.Clear;
       Textrender.Atlases.Reset (R.State.Atlas);
+      Free_Mask (R.State.LCD);
 
       R.State.Cache.Clear;
       R.State.Italic_Cache.Clear;
@@ -249,6 +303,7 @@ package body Textrender is
         (R.State.Atlas,
          Width  => Atlas_Width,
          Height => Atlas_Height);
+      Resize_Mask (R);
 
       R.State.Atlas_Dirty_V := True;
 
@@ -349,7 +404,11 @@ package body Textrender is
    begin
       --  The capitals centred, as long as the descenders still end inside
       --  the cell, and never above its top.
-      return Float'Max (Caps, Float'Min ((Cell + Caps) / 2.0, Cell + Descent (R)));
+      declare
+         Y : constant Float := Float'Max (Caps, Float'Min ((Cell + Caps) / 2.0, Cell + Descent (R)));
+      begin
+         return (if R.State.Options.Mode = Enhanced then Float'Rounding (Y) else Y);
+      end;
    end Baseline_In_Cell;
 
    function Line_Height (R : Renderer) return Float is
@@ -564,6 +623,7 @@ package body Textrender is
          if R.State.Atlas_Max_Height > 0
            and then Textrender.Atlases.Grow (R.State.Atlas, R.State.Atlas_Max_Height)
          then
+            Resize_Mask (R);
             Rescale (R.State.Cache);
             Rescale (R.State.Italic_Cache);
             Rescale (R.State.Glyph_Index_Cache);
@@ -571,13 +631,7 @@ package body Textrender is
          elsif R.State.Atlas_Evicts and then not Emptied then
             --  Once: a glyph that does not fit an empty atlas never will.
             Emptied := True;
-            Textrender.Atlases.Empty (R.State.Atlas);
-            R.State.Cache.Clear;
-            R.State.Italic_Cache.Clear;
-            R.State.Glyph_Index_Cache.Clear;
-            R.State.Italic_Glyph_Index_Cache.Clear;
-            R.State.Atlas_Generation_V :=
-              (if R.State.Atlas_Generation_V = Natural'Last then 0 else R.State.Atlas_Generation_V + 1);
+            Invalidate (R);
          else
             return False;
          end if;
@@ -627,6 +681,23 @@ package body Textrender is
       end;
       return Success;
    end Glyph_Ink;
+
+   function Draw_Enhanced
+     (R : in out Renderer; F : Font; G : Glyph_Info; Style : Font_Style; M : out Glyph_Metric)
+      return Status_Code
+   is
+      function Reserve (W, H : Positive; X, Y : out Natural) return Boolean is
+        (Pack (R, W + 2 * Glyph_Padding, H + 2 * Glyph_Padding, X, Y));
+      function Mask return access Alpha_Buffer is (R.State.LCD);
+      Result : constant Status_Code :=
+        Quality.Draw (F, G, R.State.Pixel_Size, Slant_For (Style), R.State.Options,
+                      R.State.Atlas, Reserve'Access, Mask'Access, Glyph_Padding, M);
+   begin
+      if Result = Success then
+         R.State.Atlas_Dirty_V := True;
+      end if;
+      return Result;
+   end Draw_Enhanced;
 
    function Get_Glyph
      (R     : in out Renderer;
@@ -754,6 +825,17 @@ package body Textrender is
 
          Cache_Insert (C, (Status => Return_Status, Metric => M));
 
+         return Return_Status;
+      end if;
+
+      if R.State.Options.Mode = Enhanced then
+         Return_Status := Draw_Enhanced (R, Selected, G, Style, M);
+         if Return_Status = Success then
+            if Lookup_Result = Glyph_Used_Fallback then
+               Return_Status := Glyph_Missing;
+            end if;
+            Cache_Insert (C, (Return_Status, M));
+         end if;
          return Return_Status;
       end if;
 
@@ -977,6 +1059,17 @@ package body Textrender is
          M.Bearing_Y := 0.0;
          Cache_Insert ((Status => Success, Metric => M));
          return Success;
+      end if;
+
+      if R.State.Options.Mode = Enhanced then
+         declare
+            Result : constant Status_Code := Draw_Enhanced (R, Selected, G, Style, M);
+         begin
+            if Result = Success then
+               Cache_Insert ((Success, M));
+            end if;
+            return Result;
+         end;
       end if;
 
       declare
