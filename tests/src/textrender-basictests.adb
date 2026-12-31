@@ -1019,6 +1019,43 @@ package body Textrender.BasicTests is
               "coverage sums differ:" & Ada.Strings.Unbounded.To_String (Wrong));
    end Test_Rasterized_Coverage_Pinned;
 
+   --  A composite may take its metrics from a component and still begin left
+   --  of it, as an i with a circumflex wider than itself does: drawn from the
+   --  component's edge, the whole of it stood too far right.
+   procedure Test_Composite_Left_Edge
+     (T : in out AUnit.Test_Cases.Test_Case'Class)
+   is
+      pragma Unreferenced (T);
+      use type Textrender.Fonts.Glyph_Lookup_Result;
+      Font    : Textrender.Fonts.Font;
+      Glyph   : Textrender.Fonts.Glyph_Info;
+      Indexed : Textrender.Fonts.Glyph_Info;
+      Checked : Natural := 0;
+      --  DejaVu Sans, beside the test font where that is DejaVu Sans Mono,
+      --  has some fifty such glyphs, and the fixed-pitch one hardly any.
+      Beside  : constant String :=
+        Ada.Directories.Compose (Ada.Directories.Containing_Directory (Font_Path), "DejaVuSans.ttf");
+      Path    : constant String := (if Ada.Directories.Exists (Beside) then Beside else Font_Path);
+   begin
+      Assert (Textrender.Fonts.Load (Font, Path) = Textrender.Fonts.Loaded, "test font should load");
+      for Code in Textrender.Fonts.Codepoint range 16#C0# .. 16#17F# loop
+         if Textrender.Fonts.Lookup_Glyph (Font, Code, Glyph) = Textrender.Fonts.Glyph_Found
+           and then not Glyph.Is_Empty
+         then
+            Checked := Checked + 1;
+            --  A font's own numbers may differ by a unit's rounding.
+            Assert (abs (Glyph.Left_Side_Bearing - Glyph.Bounds.X_Min) <= 2,
+                    "glyph of" & Code'Image & " begins at" & Glyph.Left_Side_Bearing'Image
+                    & ", its outline at" & Glyph.Bounds.X_Min'Image);
+            Assert (Textrender.Fonts.Lookup_Glyph_By_Index (Font, Glyph.Glyph_Index, Indexed)
+                      = Textrender.Fonts.Glyph_Found
+                    and then Indexed.Left_Side_Bearing = Glyph.Left_Side_Bearing,
+                    "looked up by its index the glyph of" & Code'Image & " begins elsewhere");
+         end if;
+      end loop;
+      Assert (Checked > 100, "only" & Checked'Image & " accented letters looked at");
+   end Test_Composite_Left_Edge;
+
    procedure Test_Get_Glyph_By_Index
      (T : in out AUnit.Test_Cases.Test_Case'Class)
    is
@@ -2222,6 +2259,11 @@ package body Textrender.BasicTests is
         (T,
          Test_Get_Glyph_By_Index'Access,
          "Get Glyph By Index");
+
+      AUnit.Test_Cases.Registration.Register_Routine
+        (T,
+         Test_Composite_Left_Edge'Access,
+         "a composite glyph begins where its outline does");
 
       AUnit.Test_Cases.Registration.Register_Routine
         (T,

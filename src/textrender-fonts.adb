@@ -1435,6 +1435,28 @@ package body Textrender.Fonts is
 
       return Lookup_Glyph_Index (F, C, Glyph_Index);
    end Has_Glyph;
+
+   --  How far right of its origin the outline of G begins, whose metrics are
+   --  those of the glyph Metrics_Index: G itself, or the component a composite
+   --  takes them from. The component says where the origin is, not where the
+   --  whole begins, which may be left of the component: a circumflex wider
+   --  than its i, a vowel sign whose stroke reaches over the letter before.
+   function Left_Edge
+     (F             : Font;
+      Metrics_Index : Natural;
+      G             : Glyph_Info) return Integer
+   is
+      Bearing   : constant Integer := Read_Left_Side_Bearing (F, Metrics_Index);
+      Component : Glyph_Bounds;
+   begin
+      if Metrics_Index = G.Glyph_Index
+        or else not Read_Glyph_Bounds (F, Metrics_Index, Component)
+      then
+         return Bearing;
+      end if;
+      return G.Bounds.X_Min - (Component.X_Min - Bearing);
+   end Left_Edge;
+
    function Lookup_Glyph
      (F : Font;
       C : Codepoint;
@@ -1477,7 +1499,7 @@ package body Textrender.Fonts is
          G.Glyph_Index       := Glyph_Index;
          G.Bounds            := Bounds;
          G.Advance_X         := Read_Advance_X (F, Metrics_Index);
-         G.Left_Side_Bearing := Read_Left_Side_Bearing (F, Metrics_Index);
+         G.Left_Side_Bearing := Left_Edge (F, Metrics_Index, G);
       end;
       G.Is_Empty          :=
         Bounds.X_Max <= Bounds.X_Min or else Bounds.Y_Max <= Bounds.Y_Min;
@@ -1512,7 +1534,7 @@ package body Textrender.Fonts is
          G.Glyph_Index       := Glyph_Index;
          G.Bounds            := Bounds;
          G.Advance_X         := Read_Advance_X (F, Metrics_Index);
-         G.Left_Side_Bearing := Read_Left_Side_Bearing (F, Metrics_Index);
+         G.Left_Side_Bearing := Left_Edge (F, Metrics_Index, G);
       end;
 
       G.Is_Empty :=
