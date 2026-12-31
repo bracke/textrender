@@ -14,4 +14,10 @@ gnat_native = "=15.2.1"
 
 [[actions]]
 type = "test"
-command = ["sh", "-c", "alr exec -- gnatls --version | grep -q '^GNATLS 15\\.' && cd tests && alr build && ./bin/tests"]
+directory = "tests"
+command = ["alr", "build"]
+
+[[actions]]
+type = "test"
+directory = "tests"
+command = ["./bin/tests"]

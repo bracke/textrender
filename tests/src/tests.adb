@@ -1,3 +1,5 @@
+with Ada.Strings.Unbounded;
+with Project_Tools.Processes;
 with Ada.Command_Line;
 
 with AUnit;
@@ -17,6 +19,17 @@ procedure Tests is
    Status   : AUnit.Status;
    use type AUnit.Status;
 begin
+   declare
+      use Project_Tools.Processes;
+      Toolchain : constant Captured_Process := Capture
+        ("GNAT version", "..", Locate_Command ("alr"),
+         Arguments ([Argument ("exec"), Argument ("--"), Argument ("gnatls"), Argument ("--version")]));
+      Version : constant String := Ada.Strings.Unbounded.To_String (Toolchain.Output);
+   begin
+      if Toolchain.Status /= 0 or else Version'Length < 10 or else Version (1 .. 10) /= "GNATLS 15." then
+         raise Program_Error with "textrender tests require GNAT 15";
+      end if;
+   end;
    Status := Runner (Reporter);
    Ada.Command_Line.Set_Exit_Status
      (if Status = AUnit.Success

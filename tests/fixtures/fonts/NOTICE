@@ -1,7 +1,9 @@
 Test fixtures only: these fonts are not part of textrender and are not built
 into it. They are copied from imagelib's tests (tests/fixtures/fontdata/fonts
 in https://github.com/bracke/imagelib, written there by tests/make_fonts.py);
-ImagelibCollection.otc is made from three of them by make_collection.py here.
+ImagelibCollection.otc is made from three of them by src/make_collection.adb.
+From tests, run `alr exec -- gprbuild -P tests.gpr make_collection.adb`
+then `./bin/make_collection` to regenerate the collection.
 
 ImagelibCIDTest.otf, ImagelibTruncated10.otf, ImagelibTruncated50.otf,
 ImagelibTruncated90.otf, and face 2 of ImagelibCollection.otc

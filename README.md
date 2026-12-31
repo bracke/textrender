@@ -185,7 +185,9 @@ commands so PATH cannot select a different GNAT installation.
 ```sh
 alr build
 alr exec -- gprbuild -P textrender.gpr
-cd tests && alr build
-cd tests && ./bin/tests
 alr test
 ```
+
+To regenerate the font collection, run
+`alr exec -- gprbuild -P tests.gpr make_collection.adb` in `tests/`,
+then `./bin/make_collection`. See [the font notice](tests/fixtures/fonts/NOTICE).
