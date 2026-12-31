@@ -415,6 +415,60 @@ package body Textrender.BasicTests is
                  "and it carries palette colour rather than bare coverage");
       end;
 
+      --  Every layer is painted, not the first alone: a grinning face has its
+      --  dark eyes and white teeth on the yellow disc.
+      declare
+         Face   : constant Textrender.Codepoint := 16#1F600#;
+         Pixels : access constant Textrender.Rgba_Buffer;
+         Stride : Natural;
+         Dark   : Natural := 0;
+         White  : Natural := 0;
+      begin
+         Assert (Textrender.Get_Colour_Glyph (R, Face, G) = Textrender.Success, "a face composites");
+         Pixels := Textrender.Colour_Sheet_Pixels (R);
+         Stride := Textrender.Colour_Sheet_Width (R);
+         for Y in G.Y .. G.Y + G.Height - 1 loop
+            for X in G.X .. G.X + G.Width - 1 loop
+               declare
+                  At_Pixel : constant Natural := (Y * Stride + X) * 4;
+               begin
+                  if Pixels (At_Pixel + 3) > 200 then
+                     if Pixels (At_Pixel) < 140 then
+                        Dark := Dark + 1;
+                     elsif Pixels (At_Pixel + 2) > 200 then
+                        White := White + 1;
+                     end if;
+                  end if;
+               end;
+            end loop;
+         end loop;
+         Assert (Dark > 0 and then White > 0,
+                 "the layers over the first are there: dark" & Dark'Image & ", white" & White'Image);
+      end;
+
+      --  Several codepoints the font joins are one picture, its own.
+      declare
+         Alone, Joined, Again : Textrender.Colour_Glyph;
+         Thumb  : constant Textrender.Codepoint := 16#1F44D#;
+      begin
+         Assert (Textrender.Get_Colour_Glyph (R, Thumb, Alone) = Textrender.Success, "a thumb composites");
+         Assert (Textrender.Get_Colour_Sequence (R, [Thumb, 16#1F3FD#], Joined) = Textrender.Success,
+                 "and one with a skin tone");
+         Assert (Joined.X /= Alone.X or else Joined.Y /= Alone.Y, "which is a picture of its own");
+         Assert (Textrender.Get_Colour_Sequence (R, [Thumb, 16#1F3FD#], Again) = Textrender.Success
+                   and then Again.X = Joined.X and then Again.Y = Joined.Y,
+                 "made once");
+         Assert (Textrender.Get_Colour_Sequence (R, [16#1F1E9#, 16#1F1F0#], Joined) = Textrender.Success,
+                 "two regional indicators make a flag");
+         Assert (Textrender.Get_Colour_Sequence
+                   (R, [16#1F468#, 16#200D#, 16#1F469#, 16#200D#, 16#1F467#], Joined) = Textrender.Success,
+                 "three joined people make a family");
+         Assert (Textrender.Get_Colour_Sequence (R, [Thumb, 16#1F600#], Joined) = Textrender.Glyph_Missing,
+                 "two emoji the font does not join make none");
+         Assert (Textrender.Get_Colour_Sequence (R, [Thumb], Joined) = Textrender.Glyph_Missing,
+                 "nor does one alone");
+      end;
+
       Textrender.Reset (R);
    end Test_Layered_Colour_Glyph;
 

@@ -66,7 +66,7 @@
 --  Textrender does not support:
 --    - Color emoji formats beyond that (COLR/CPAL is read for layered
 --      outlines only; SVG not at all)
---    - Emoji sequences (ZWJ)
+--    - Emoji sequences within Get_Glyph (Get_Colour_Sequence joins them)
 --    - Variation selectors
 --    - Multi-codepoint grapheme clusters
 --
@@ -593,6 +593,22 @@ package Textrender is
      (R : in out Renderer;
       C : Codepoint;
       G : out Colour_Glyph)
+      return Status_Code;
+
+   --  Codepoints in the order they are stored.
+   type Codepoint_List is array (Positive range <>) of Codepoint;
+
+   --  The one picture a colour font of R's chain makes of several codepoints:
+   --  a flag of two regional indicators, an emoji with a skin tone, a family
+   --  joined by U+200D. Packed and measured as Get_Colour_Glyph's is.
+   --
+   --  @param Codes The whole sequence; U+FE0F in it may be missing in the font.
+   --  @param G Where the picture is, when Success.
+   --  @return Glyph_Missing when no font joins them; else as Get_Colour_Glyph.
+   function Get_Colour_Sequence
+     (R     : in out Renderer;
+      Codes : Codepoint_List;
+      G     : out Colour_Glyph)
       return Status_Code;
 
    --  The sheet the colour glyphs are packed into: four bytes per pixel in

@@ -9,6 +9,7 @@ with System;
 
 with Textrender.File_Maps;
 with Textrender.Fonts.CFF;
+with Textrender.Fonts.Ligatures;
 with Textrender.Fonts.Mark_Attachment;
 with Textrender.Fonts.Pair_Kerning;
 with Textrender.Fonts.Type1;
@@ -256,6 +257,12 @@ package body Textrender.Fonts is
    begin
       return (if Has_Kerning (F) then Pair_Kerning.Adjustment (F, Left, Right) else 0);
    end Kerning;
+
+   function Ligature
+     (F       : Font;
+      Glyphs  : Glyph_List;
+      Feature : String := "ccmp") return Natural is
+     (if F.Is_Loaded then Ligatures.Find (F, Glyphs, Feature) else 0);
 
    function Has_Mark_Attachment (F : Font) return Boolean is (F.Is_Loaded and then F.Mark_Count > 0);
 

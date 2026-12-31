@@ -479,6 +479,26 @@ package Textrender.Fonts is
       Left  : Natural;
       Right : Natural) return Integer;
 
+   --  Ligatures
+   --  ---------
+
+   --  Glyph indices in the order they are written.
+   type Glyph_List is array (Positive range <>) of Natural;
+
+   --  The one glyph a font's ligature substitutions (GSUB type 4, also behind
+   --  Extension lookups) make of a whole sequence, as every script's default
+   --  language system names them. Lookup flags are not read, and a sequence
+   --  the font joins in steps is not joined.
+   --
+   --  @param Glyphs The sequence, two glyphs at least.
+   --  @param Feature The feature: "ccmp" joins an emoji font's flags, skin tones and families.
+   --  @return The ligature's glyph; 0 when F has none for exactly Glyphs.
+   function Ligature
+     (F       : Font;
+      Glyphs  : Glyph_List;
+      Feature : String := "ccmp") return Natural
+   with Pre => Feature'Length = 4;
+
    --  Mark attachment
    --  ---------------
    --  Where a combining mark goes on the glyph before it, from the GPOS

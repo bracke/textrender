@@ -69,6 +69,12 @@ package body Textrender is
       Hash            => Codepoint_Hash,
       Equivalent_Keys => "=");
 
+   package Sequence_Caches is new Ada.Containers.Hashed_Maps
+     (Key_Type        => Glyph_Index_Key,
+      Element_Type    => Colour_Glyph,
+      Hash            => Glyph_Index_Key_Hash,
+      Equivalent_Keys => "=");
+
    package Path_Vectors is new Ada.Containers.Vectors (Positive, Unbounded_String);
 
    type Mask_Access is access all Alpha_Buffer;
@@ -103,6 +109,8 @@ package body Textrender is
       --  these packed them itself, and kept its own record of which codepoint
       --  had been packed -- duplicating the cache below.
       Colour_Cache  : Colour_Caches.Map;
+      --  The pictures several codepoints make together, by their glyph.
+      Sequence_Cache : Sequence_Caches.Map;
       Colour_Sheet  : Rgba_Buffer_Access := null;
       Colour_Width  : Natural := 0;
       Colour_Height : Natural := 0;
@@ -155,6 +163,7 @@ package body Textrender is
       State.Colour_Shelf := 0;
       State.Colour_Dirty_V := False;
       State.Colour_Cache.Clear;
+      State.Sequence_Cache.Clear;
    end Free_Colour_Cache;
 
    procedure Free_State is new Ada.Unchecked_Deallocation
@@ -1643,7 +1652,8 @@ package body Textrender is
                This_Glyph : constant Natural :=
                  (if Layered then Draw.Glyph_Index else V0.Glyph_Index);
             begin
-               Textrender.Atlases.Clear (Scratch);
+               --  Emptied, not only cleared: each layer takes the whole of it.
+               Textrender.Atlases.Empty (Scratch);
 
                if Textrender.Atlases.Allocate_Rect (Scratch, Dst_W, Dst_H, Pack_X, Pack_Y)
                  and then Textrender.Rasterizer.Rasterize_Glyph
@@ -1799,6 +1809,7 @@ package body Textrender is
          --  Full: forget every picture in it and start again at the top.
          R.State.Colour_Sheet.all := [others => 0];
          R.State.Colour_Cache.Clear;
+         R.State.Sequence_Cache.Clear;
          R.State.Colour_Pen_X := 0;
          R.State.Colour_Pen_Y := 0;
          R.State.Colour_Shelf := 0;
@@ -1813,12 +1824,11 @@ package body Textrender is
       Placed := True;
    end Place_In_Colour_Sheet;
 
-   --  Copy a freshly built tile into the sheet, record where it went, and let the
+   --  Copy a freshly built tile into the sheet, tell where it went, and let the
    --  tile go. Both routes to a colour glyph -- a decoded picture and composited
    --  layers -- end here.
    function Commit_Colour_Tile
      (R    : in out Renderer;
-      C    : Codepoint;
       Tile : in out Rgba_Buffer_Access;
       G    : in out Colour_Glyph)
       return Boolean
@@ -1869,68 +1879,23 @@ package body Textrender is
       G.V1 := Float (Y + G.Height) / Float (R.State.Colour_Height);
 
       R.State.Colour_Dirty_V := True;
-      R.State.Colour_Cache.Insert (C, G);
       return True;
    end Commit_Colour_Tile;
 
-   function Get_Colour_Glyph
-     (R : in out Renderer;
-      C : Codepoint;
-      G : out Colour_Glyph)
-      return Status_Code
-   is
-      Found  : Boolean;
+   --  Decode a picture of one font of the chain and scale it to two cells.
+   --
+   --  @param Source The font: 0 for the primary, else the fallback's position.
+   --  @return Whether the caller's decoder read it.
+   function Build_Picture_Tile
+     (R      : Renderer;
       Bitmap : Textrender.Fonts.Colour_Bitmap;
       Source : Natural;
+      Tile   : out Rgba_Buffer_Access;
+      G      : out Colour_Glyph)
+      return Boolean is
    begin
+      Tile := null;
       G := (Width => 0, Height => 0, Advance_X => 0.0, Bearing_Y => 0.0, others => <>);
-
-      if R.State = null or else not R.State.Font.Loaded then
-         return Font_Not_Loaded;
-      end if;
-
-      if R.State.Colour_Cache.Contains (C) then
-         G := R.State.Colour_Cache.Element (C);
-         return Success;
-      end if;
-
-      --  A layered glyph is drawn rather than decoded, so it is tried before the
-      --  decoder is required at all.
-      declare
-         Layered : Boolean;
-         Layer_Glyph : Natural;
-         Layer_Source : Natural;
-      begin
-         Find_Layer_Source (R, C, Layered, Layer_Glyph, Layer_Source);
-
-         if Layered then
-            declare
-               Tile : Rgba_Buffer_Access;
-            begin
-               if Build_Layered_Tile
-                    (R,
-                     (if Layer_Source = 0
-                      then R.State.Font
-                      else R.State.Fallbacks (Layer_Source)),
-                     Layer_Glyph, Tile, G)
-               then
-                  --  A tile that was drawn but has no room left is a full
-                  --  sheet, not a missing glyph: the caller may make room.
-                  return (if Commit_Colour_Tile (R, C, Tile, G) then Success else Atlas_Full);
-               end if;
-            end;
-         end if;
-      end;
-
-      if R.State.Extent_Reader = null or else R.State.Decoder = null then
-         return Glyph_Missing;
-      end if;
-
-      Find_Colour_Source (R, C, Found, Bitmap, Source);
-
-      if not Found then
-         return Glyph_Missing;
-      end if;
 
       declare
          --  The picture, as the font stores it.
@@ -1950,14 +1915,14 @@ package body Textrender is
          if not R.State.Extent_Reader (Data, Src_W, Src_H)
            or else Src_W = 0 or else Src_H = 0
          then
-            return Glyph_Missing;
+            return False;
          end if;
 
          declare
             Src : Rgba_Buffer (0 .. Src_W * Src_H * 4 - 1) := [others => 0];
          begin
             if not R.State.Decoder (Data, Src_W, Src_H, Src) then
-               return Glyph_Missing;
+               return False;
             end if;
 
             --  Fit the picture into two cells by its own aspect ratio: emoji are
@@ -1971,9 +1936,8 @@ package body Textrender is
                  Positive'Max (1, Natural (Float'Floor (Float (Src_W) * Scale)));
                Dst_H : constant Positive :=
                  Positive'Max (1, Natural (Float'Floor (Float (Src_H) * Scale)));
-               Tile : Rgba_Buffer_Access :=
-                 new Rgba_Buffer (0 .. Dst_W * Dst_H * 4 - 1);
             begin
+               Tile := new Rgba_Buffer (0 .. Dst_W * Dst_H * 4 - 1);
                Tile.all := [others => 0];
 
                --  Average every source pixel the destination pixel covers. This
@@ -2032,18 +1996,193 @@ package body Textrender is
                     Baseline_In_Cell (R) - Float ((R.State.Cell_Height_V - Dst_H) / 2),
                   others => <>);
 
-               if not Commit_Colour_Tile (R, C, Tile, G) then
-                  return Atlas_Full;
-               end if;
-
-               return Success;
+               return True;
             end;
          end;
+      end;
+   end Build_Picture_Tile;
+
+   function Get_Colour_Glyph
+     (R : in out Renderer;
+      C : Codepoint;
+      G : out Colour_Glyph)
+      return Status_Code
+   is
+      Found  : Boolean;
+      Bitmap : Textrender.Fonts.Colour_Bitmap;
+      Source : Natural;
+   begin
+      G := (Width => 0, Height => 0, Advance_X => 0.0, Bearing_Y => 0.0, others => <>);
+
+      if R.State = null or else not R.State.Font.Loaded then
+         return Font_Not_Loaded;
+      end if;
+
+      if R.State.Colour_Cache.Contains (C) then
+         G := R.State.Colour_Cache.Element (C);
+         return Success;
+      end if;
+
+      --  A layered glyph is drawn rather than decoded, so it is tried before the
+      --  decoder is required at all.
+      declare
+         Layered : Boolean;
+         Layer_Glyph : Natural;
+         Layer_Source : Natural;
+      begin
+         Find_Layer_Source (R, C, Layered, Layer_Glyph, Layer_Source);
+
+         if Layered then
+            declare
+               Tile : Rgba_Buffer_Access;
+            begin
+               if Build_Layered_Tile
+                    (R,
+                     (if Layer_Source = 0
+                      then R.State.Font
+                      else R.State.Fallbacks (Layer_Source)),
+                     Layer_Glyph, Tile, G)
+               then
+                  --  A tile that was drawn but has no room left is a full
+                  --  sheet, not a missing glyph: the caller may make room.
+                  if not Commit_Colour_Tile (R, Tile, G) then
+                     return Atlas_Full;
+                  end if;
+                  R.State.Colour_Cache.Insert (C, G);
+                  return Success;
+               end if;
+            end;
+         end if;
+      end;
+
+      if R.State.Extent_Reader = null or else R.State.Decoder = null then
+         return Glyph_Missing;
+      end if;
+
+      Find_Colour_Source (R, C, Found, Bitmap, Source);
+
+      if not Found then
+         return Glyph_Missing;
+      end if;
+
+      declare
+         Tile : Rgba_Buffer_Access;
+      begin
+         if not Build_Picture_Tile (R, Bitmap, Source, Tile, G) then
+            return Glyph_Missing;
+         elsif not Commit_Colour_Tile (R, Tile, G) then
+            return Atlas_Full;
+         end if;
+         R.State.Colour_Cache.Insert (C, G);
+         return Success;
       end;
    exception
       when others =>
          return Glyph_Missing;
    end Get_Colour_Glyph;
+
+   function Get_Colour_Sequence
+     (R     : in out Renderer;
+      Codes : Codepoint_List;
+      G     : out Colour_Glyph)
+      return Status_Code
+   is
+      Emoji_Presentation : constant Codepoint := 16#FE0F#;
+
+      Found   : Boolean := False;
+      Layered : Boolean := False;
+      Bitmap  : Textrender.Fonts.Colour_Bitmap;
+      Key     : Glyph_Index_Key := (Font_Index => 0, Glyph_Index => 0);
+
+      --  The one glyph F makes of Codes, with its emoji presentation
+      --  selectors or without them; 0 when it makes none.
+      function Joined (F : Textrender.Fonts.Font; Selectors : Boolean) return Natural is
+         Glyphs : Textrender.Fonts.Glyph_List (1 .. Codes'Length);
+         Count  : Natural := 0;
+      begin
+         for C of Codes loop
+            if Selectors or else C /= Emoji_Presentation then
+               Count := Count + 1;
+               if not Textrender.Fonts.Glyph_Index_Of (F, C, Glyphs (Count)) then
+                  return 0;
+               end if;
+            end if;
+         end loop;
+         return (if Count < 2 then 0 else Textrender.Fonts.Ligature (F, Glyphs (1 .. Count)));
+      end Joined;
+
+      procedure Try (F : Textrender.Fonts.Font; Which : Natural) is
+         Layers   : constant Boolean :=
+           Textrender.Fonts.Has_Colour_Layers (F) or else Textrender.Fonts.Has_Colour_Paints (F);
+         Pictures : constant Boolean :=
+           R.State.Extent_Reader /= null and then R.State.Decoder /= null
+           and then Textrender.Fonts.Has_Colour_Bitmaps (F);
+         Glyph    : Natural := 0;
+      begin
+         if Found or else not (Layers or else Pictures) then
+            return;
+         end if;
+         Glyph := Joined (F, Selectors => True);
+         if Glyph = 0 then
+            Glyph := Joined (F, Selectors => False);
+         end if;
+         if Glyph = 0 then
+            return;
+         end if;
+         Layered := Layers
+           and then (Textrender.Fonts.Colour_Layer_Count (F, Glyph) > 0
+                     or else Textrender.Fonts.Has_Paint_Graph (F, Glyph));
+         if not Layered and then Pictures then
+            Bitmap := Textrender.Fonts.Colour_Bitmap_For (F, Glyph, R.State.Pixel_Size);
+         end if;
+         Found := Layered or else Bitmap.Format /= Textrender.Fonts.No_Colour_Image;
+         Key := (Font_Index => Which, Glyph_Index => Glyph);
+      end Try;
+   begin
+      G := (Width => 0, Height => 0, Advance_X => 0.0, Bearing_Y => 0.0, others => <>);
+      if R.State = null or else not R.State.Font.Loaded then
+         return Font_Not_Loaded;
+      end if;
+
+      Try (R.State.Font, 0);
+      declare
+         Which : Natural := 0;
+      begin
+         for F of R.State.Fallbacks loop
+            exit when Found;
+            Which := Which + 1;
+            Try (F, Which);
+         end loop;
+      end;
+      if not Found then
+         return Glyph_Missing;
+      elsif R.State.Sequence_Cache.Contains (Key) then
+         G := R.State.Sequence_Cache.Element (Key);
+         return Success;
+      end if;
+
+      declare
+         Tile  : Rgba_Buffer_Access;
+         Built : constant Boolean :=
+           (if Layered
+            then Build_Layered_Tile
+                   (R,
+                    (if Key.Font_Index = 0 then R.State.Font else R.State.Fallbacks (Key.Font_Index)),
+                    Key.Glyph_Index, Tile, G)
+            else Build_Picture_Tile (R, Bitmap, Key.Font_Index, Tile, G));
+      begin
+         if not Built then
+            return Glyph_Missing;
+         elsif not Commit_Colour_Tile (R, Tile, G) then
+            return Atlas_Full;
+         end if;
+         R.State.Sequence_Cache.Insert (Key, G);
+         return Success;
+      end;
+   exception
+      when others =>
+         return Glyph_Missing;
+   end Get_Colour_Sequence;
 
    function Colour_Sheet_Width (R : Renderer) return Natural is
      (if R.State = null then 0 else R.State.Colour_Width);
